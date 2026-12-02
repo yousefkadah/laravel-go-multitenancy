@@ -351,6 +351,9 @@ func (t *Tenancy) ensureDatabase(ctx context.Context, tenant *Tenant) error {
 	if !t.managesDatabase(tenant) {
 		return nil
 	}
+	if exists, err := t.DatabaseExists(ctx, tenant); err != nil || exists {
+		return err
+	}
 
 	return t.CreateDatabase(ctx, tenant)
 }

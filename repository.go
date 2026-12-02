@@ -171,6 +171,15 @@ func (t *Tenancy) Create(ctx context.Context, nt NewTenant) (*Tenant, error) {
 		tenant.Data.V = maps.Clone(nt.Data)
 	}
 	cctx := centralCtx(ctx)
+	if cfg := t.Config(); cfg.enabled("database") && cfg.CreateDatabase && t.managesDatabase(tenant) {
+		// Refuse before the tenant exists rather than after.
+		if exists, err := t.DatabaseExists(cctx, tenant); err != nil {
+			return nil, err
+		} else if exists {
+			target, _, _ := t.Target(cctx, tenant)
+			return nil, &DatabaseExistsError{Tenant: tenant.ID, Database: target.Name}
+		}
+	}
 	if err := event.Dispatch(cctx, TenantCreating{Tenant: tenant}); err != nil {
 		return nil, err
 	}
@@ -363,21 +372,37 @@ func (t *Tenancy) CreateDatabase(ctx context.Context, tenant *Tenant) error {
 		return err
 	}
 	cctx := centralCtx(ctx)
-	if err := event.Dispatch(cctx, CreatingDatabase{Tenant: tenant, Database: target.Name}); err != nil {
-		return err
-	}
 	exists, err := manager.Exists(cctx, target)
 	if err != nil {
 		return fmt.Errorf("tenancy: couldn't check tenant %s's database: %w", tenant.ID, err)
 	}
-	if !exists {
-		if err := manager.Create(cctx, target); err != nil {
-			return fmt.Errorf("tenancy: couldn't create tenant %s's database %s: %w", tenant.ID, target.Name, err)
-		}
+	if exists {
+		return &DatabaseExistsError{Tenant: tenant.ID, Database: target.Name}
+	}
+	if err := event.Dispatch(cctx, CreatingDatabase{Tenant: tenant, Database: target.Name}); err != nil {
+		return err
+	}
+	if err := manager.Create(cctx, target); err != nil {
+		return fmt.Errorf("tenancy: couldn't create tenant %s's database %s: %w", tenant.ID, target.Name, err)
 	}
 
 	return event.Dispatch(cctx, DatabaseCreated{Tenant: tenant, Database: target.Name})
 }
+
+// DatabaseExistsError is returned when a new tenant's database already
+// exists. The package never hands a new tenant a database it didn't create,
+// since it may hold another tenant's data.
+type DatabaseExistsError struct {
+	Tenant   string
+	Database string
+}
+
+func (e *DatabaseExistsError) Error() string {
+	return fmt.Sprintf("tenancy: tenant %s's database %s already exists: delete it, or set the tenant's tenancy_create_database to false to use it", e.Tenant, e.Database)
+}
+
+// StatusCode makes the error a 409 Conflict.
+func (e *DatabaseExistsError) StatusCode() int { return 409 }
 
 // DeleteDatabase deletes the tenant's database and closes its connections.
 func (t *Tenancy) DeleteDatabase(ctx context.Context, tenant *Tenant) error {
