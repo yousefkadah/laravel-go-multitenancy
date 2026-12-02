@@ -2,6 +2,7 @@ package tenancy_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -81,7 +82,7 @@ func TestCreatingAndDeletingATenantRunsTheLifecycleAndItsEvents(t *testing.T) {
 func TestTenantDataAndDatabaseOverrides(t *testing.T) {
 	a := newApp(t, setup{})
 	tenant, err := a.tenancy().Create(a.Context(), tenancy.NewTenant{
-		Data:    map[string]any{"plan": "pro", "seats": 5, tenancy.DataDBName: "custom_acme.sqlite"},
+		Data:    map[string]any{"plan": "pro", "seats": 5, tenancy.DataDBName: "custom_acme"},
 		Domains: []string{"Acme.Test"},
 	})
 	if err != nil {
@@ -101,7 +102,7 @@ func TestTenantDataAndDatabaseOverrides(t *testing.T) {
 		t.Fatal("Setting outside a tenant didn't fall back")
 	}
 	if os.Getenv("TENANCY_TEST_DATABASE_URL") == "" {
-		if _, err := os.Stat(filepath.Join(a.dir, "custom_acme.sqlite")); err != nil {
+		if _, err := os.Stat(filepath.Join(a.dir, "custom_acme")); err != nil {
 			t.Fatalf("tenancy_db_name was ignored: %v", err)
 		}
 	}
@@ -114,14 +115,27 @@ func TestTenantDataAndDatabaseOverrides(t *testing.T) {
 	}
 	// tenancy_create_database false: the database is managed elsewhere, so
 	// the package neither creates nor deletes it.
+	if os.Getenv("TENANCY_TEST_DATABASE_URL") != "" {
+		return // A server has no database for it.
+	}
+	// A new tenant never gets a database that already exists.
+	if err := os.WriteFile(filepath.Join(a.dir, "tenantdup.sqlite"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.tenancy().Create(a.Context(), tenancy.NewTenant{ID: "dup"})
+	if _, ok := errors.AsType[*tenancy.DatabaseExistsError](err); !ok {
+		t.Fatalf("creating a tenant over an existing database: %v", err)
+	}
+	if _, err := a.tenancy().Find(a.Context(), "dup"); err == nil {
+		t.Fatal("the tenant was created anyway")
+	}
+
 	external := must(a.tenancy().Create(a.Context(), tenancy.NewTenant{ID: "external", Data: map[string]any{tenancy.DataCreateDatabase: false}}))
 	if err := a.tenancy().Delete(a.Context(), external.ID); err != nil {
 		t.Fatal(err)
 	}
-	if os.Getenv("TENANCY_TEST_DATABASE_URL") == "" {
-		if _, err := os.Stat(filepath.Join(a.dir, "tenantexternal.sqlite")); err != nil {
-			t.Fatalf("deleting the tenant deleted a database the package doesn't manage: %v", err)
-		}
+	if _, err := os.Stat(filepath.Join(a.dir, "tenantexternal.sqlite")); err != nil {
+		t.Fatalf("deleting the tenant deleted a database the package doesn't manage: %v", err)
 	}
 }
 

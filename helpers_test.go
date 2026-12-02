@@ -126,6 +126,8 @@ type setup struct {
 	options func(options *laravel.Options)
 	// configure changes the package's config.
 	configure func(cfg *tenancy.Config)
+	// databaseURL is the central database, instead of a SQLite file.
+	databaseURL string
 }
 
 // newApp builds a test application whose central database is a SQLite file
@@ -139,7 +141,7 @@ func newApp(t *testing.T, s setup) *app {
 		"TENANCY_CENTRAL_DOMAINS": "central.test,localhost",
 		"APP_URL":                 "http://central.test",
 	}
-	if url := os.Getenv("TENANCY_TEST_DATABASE_URL"); url != "" {
+	if url := cmpOr(s.databaseURL, os.Getenv("TENANCY_TEST_DATABASE_URL")); url != "" {
 		vars["DATABASE_URL"] = url
 	}
 	for k, v := range s.env {
@@ -174,9 +176,9 @@ func newApp(t *testing.T, s setup) *app {
 // dropTenants deletes every tenant, so server databases don't outlive a
 // test.
 func (a *app) dropTenants() {
-	ctx := context.Background()
 	defer func() { _ = recover() }()
-	ctx = a.Context()
+	// The test's context is canceled by now.
+	ctx := context.WithoutCancel(a.Context())
 	t := tenancy.From(ctx)
 	all, _ := t.All(ctx)
 	pending, _ := t.Pending(ctx)
@@ -219,6 +221,16 @@ func notes(t *testing.T, ctx context.Context) []string {
 	}
 
 	return bodies
+}
+
+func cmpOr(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+
+	return ""
 }
 
 // recorder collects the names of events in order.
