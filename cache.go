@@ -81,6 +81,10 @@ func (s *tenantStore) prefix(ctx context.Context, store cache.Store) (string, er
 
 func generationKey(tenant string) string { return "tenancy_generation_" + tenant }
 
+// generationTTL is how long a tenant's cache generation is kept: longer
+// than any value cached before the flush that started it.
+const generationTTL = 10 * 365 * 24 * time.Hour
+
 // key returns the store and the stored name of key for ctx.
 func (s *tenantStore) key(ctx context.Context, key string) (cache.Store, string, error) {
 	store, err := s.wrapped(ctx)
@@ -151,7 +155,7 @@ func (s *tenantStore) Flush(ctx context.Context) error {
 	if _, ok, err := store.Increment(ctx, key, 1); err != nil || ok {
 		return err
 	}
-	if added, err := store.CompareAndSwap(ctx, key, nil, []byte("1"), 0); err != nil || added {
+	if added, err := store.CompareAndSwap(ctx, key, nil, []byte("1"), generationTTL); err != nil || added {
 		return err
 	}
 	_, _, err = store.Increment(ctx, key, 1)

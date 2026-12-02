@@ -139,6 +139,7 @@ func (t *Tenancy) Register(app *laravel.Registrar) error {
 	if err := t.setUp(cfg, app.Config()); err != nil {
 		return err
 	}
+	cfg = t.Config()
 
 	app.Services(t)
 	app.Migrations(CentralMigrations...)

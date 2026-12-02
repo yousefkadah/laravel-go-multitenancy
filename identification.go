@@ -301,8 +301,9 @@ func (earlyIdentification) Handle(r *web.Request, next web.Next) *web.Response {
 	return identification.Handle(r, next)
 }
 
-// ScopeSessions ties a session to the tenant it started in, and answers 403
-// when it's used for another tenant. That matters with path or request data
+// ScopeSessions ties a session to the tenant it started in. A session that
+// another tenant started is invalidated (its data and sign-in dropped)
+// instead of shared. That matters with path or request data
 // identification, where tenants share a cookie domain. The package adds it
 // to Config.TenantRoutes; add it yourself to tenant routes you register with
 // Routes.
@@ -321,7 +322,9 @@ func (ScopeSessions) Handle(r *web.Request, next web.Next) *web.Response {
 	case owner == "":
 		session.Put(sessionTenantKey, tenant.ID)
 	case owner != tenant.ID:
-		return web.Abort(http.StatusForbidden)
+		// Another tenant's session: start over rather than share it.
+		session.Invalidate()
+		session.Put(sessionTenantKey, tenant.ID)
 	}
 
 	return next(r)
