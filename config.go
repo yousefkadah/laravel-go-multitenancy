@@ -1,0 +1,241 @@
+package tenancy
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
+)
+
+// Config is the package's settings. [New] reads every field that has an
+// environment variable from the application's environment (the same .env
+// Laravel reads), then runs each function passed to [New] so the application
+// can change any field in code.
+//
+// The environment variable names and defaults are shared with the sibling
+// package for Laravel Rust, so a Go service and a Rust service can share one
+// central tenant registry.
+type Config struct {
+	// CentralDomains are the hosts your central application (landing page,
+	// sign-up, admin) answers on. Tenancy is never initialized on these
+	// hosts. TENANCY_CENTRAL_DOMAINS, comma separated; defaults to
+	// localhost,127.0.0.1.
+	CentralDomains []string
+
+	// Bootstrappers names the built-in bootstrappers that run when tenancy
+	// initializes: database, cache, filesystem, queue, redis.
+	// TENANCY_BOOTSTRAPPERS, comma separated; defaults to
+	// database,cache,filesystem,queue.
+	Bootstrappers []string
+	// ExtraBootstrappers run after the built-in ones, in order.
+	ExtraBootstrappers []Bootstrapper
+
+	// Database configures the tenant databases.
+	Database DatabaseConfig
+
+	// CachePrefix is put in front of every cache key while a tenant is
+	// active. %tenant% is replaced by the tenant's ID. TENANCY_CACHE_PREFIX;
+	// defaults to tenant_%tenant%_.
+	CachePrefix string
+	// FilesystemSuffix is the directory (or S3 key prefix) added under each
+	// disk's root for a tenant. %tenant% is replaced by the tenant's ID.
+	// TENANCY_FILESYSTEM_SUFFIX; defaults to tenant%tenant%.
+	FilesystemSuffix string
+
+	// Header is the request header that InitializeTenancyByRequestData
+	// reads. TENANCY_HEADER; defaults to X-Tenant.
+	Header string
+	// QueryParameter is the query string parameter that
+	// InitializeTenancyByRequestData reads when the header is missing.
+	// TENANCY_QUERY_PARAMETER; defaults to tenant.
+	QueryParameter string
+	// PathParameter is the route parameter that InitializeTenancyByPath
+	// reads, such as /{tenant}/dashboard. TENANCY_PATH_PARAMETER; defaults to
+	// tenant.
+	PathParameter string
+	// ResolverCacheTTL caches domain → tenant lookups in the application's
+	// cache. Zero turns caching off. TENANCY_RESOLVER_CACHE_TTL in seconds;
+	// defaults to 0.
+	ResolverCacheTTL time.Duration
+
+	// CreateDatabase creates a tenant's database when the tenant is created.
+	// TENANCY_CREATE_DATABASE; defaults to true.
+	CreateDatabase bool
+	// MigrateDatabase runs TenantMigrations after creating the database.
+	// TENANCY_MIGRATE_DATABASE; defaults to true.
+	MigrateDatabase bool
+	// SeedDatabase runs TenantSeeders after migrating. TENANCY_SEED_DATABASE;
+	// defaults to false.
+	SeedDatabase bool
+	// DeleteDatabase drops a tenant's database when the tenant is deleted.
+	// TENANCY_DELETE_DATABASE; defaults to true.
+	DeleteDatabase bool
+	// QueueLifecycle runs the create → migrate → seed pipeline as a queued
+	// job instead of during the request that creates the tenant.
+	// TENANCY_QUEUE_LIFECYCLE; defaults to false.
+	QueueLifecycle bool
+
+	// TenantMigrations are the migrations of each tenant's database. The
+	// central migrate command never runs them; tenants:migrate and the
+	// lifecycle pipeline do.
+	TenantMigrations []db.Migration
+	// TenantRollbacks undo tenant migrations, by migration name, for
+	// tenants:rollback. Laravel Go migrations run forward only, so a
+	// migration can be rolled back only when it has a function here.
+	TenantRollbacks map[string]func(ctx context.Context) error
+	// TenantSeeders are the seeders of each tenant's database, run by
+	// tenants:seed and (with SeedDatabase) the lifecycle pipeline.
+	TenantSeeders []laravel.Seeder
+
+	// TenantRoutes are the application's tenant web routes. The package
+	// registers them in the web group with tenant identification
+	// (Identification) and PreventAccessFromCentralDomains attached, so a
+	// handler never has to think about which tenant it serves.
+	TenantRoutes func(route *routing.Router, cfg *config.Config)
+	// TenantAPIRoutes are the application's tenant API routes, registered in
+	// the api group with the same middleware.
+	TenantAPIRoutes func(route *routing.Router, cfg *config.Config)
+	// CentralRoutes are the application's central web routes. The package
+	// binds them to the first central domain, so a path that also exists in
+	// TenantRoutes (such as /) reaches the central route on the central host
+	// and the tenant route everywhere else.
+	CentralRoutes func(route *routing.Router, cfg *config.Config)
+	// Identification is the middleware that identifies tenants for
+	// TenantRoutes and TenantAPIRoutes. Defaults to
+	// InitializeTenancyByDomainOrSubdomain.
+	Identification web.Middleware
+	// EarlyIdentification identifies the tenant in the global middleware
+	// stack, before sessions start, so the session, CSRF token, and every
+	// route run in the tenant. Unknown hosts that aren't central domains get
+	// a 404. Defaults to false.
+	EarlyIdentification bool
+	// TrustTenantDomains replaces Laravel's TrustHosts middleware with one
+	// that also trusts every domain in the domains table, so custom tenant
+	// domains work in production without listing them. Defaults to true.
+	TrustTenantDomains bool
+
+	// OnFail renders the response for a request whose tenant couldn't be
+	// identified. Defaults to a 404.
+	OnFail func(r *web.Request, err error) *web.Response
+
+	// Drivers are the database drivers tenant connections may use, such as
+	// postgres.Driver. Install fills them from Options.Drivers.
+	Drivers []db.Driver
+	// MaxTenantConnections is how many tenant connection pools stay open at
+	// once. The least recently used pool closes when another tenant needs
+	// one. Defaults to 100.
+	MaxTenantConnections int
+	// ConnectionsPerTenant limits each tenant pool's open connections.
+	// Defaults to 5.
+	ConnectionsPerTenant int
+
+	// Features turns on optional features, such as impersonation and tenant
+	// assets. See [Feature].
+	Features []Feature
+	// PendingCount is how many pending tenants tenants:pending-create keeps
+	// ready when it's given no --count. Defaults to 5.
+	PendingCount int
+}
+
+// DatabaseConfig configures how tenant databases are named and created.
+type DatabaseConfig struct {
+	// Prefix is put before a tenant's ID in its database name.
+	// TENANCY_DB_PREFIX; defaults to tenant.
+	Prefix string
+	// Suffix is put after a tenant's ID in its database name.
+	// TENANCY_DB_SUFFIX; defaults to "" (".sqlite" on SQLite).
+	Suffix string
+	// TemplateConnection names the connection in
+	// config.Database.Connections whose URL tenant databases copy, with the
+	// database name replaced. TENANCY_DB_TEMPLATE_CONNECTION; empty means the
+	// default connection.
+	TemplateConnection string
+	// PostgresMode is database (a database per tenant) or schema (a schema
+	// per tenant in the central database, selected with search_path).
+	// TENANCY_POSTGRES_MODE; defaults to database.
+	PostgresMode string
+	// Managers replaces or adds database managers by URL scheme, such as
+	// "postgres". See [DatabaseManager].
+	Managers map[string]DatabaseManager
+
+	suffixSet bool
+}
+
+// readConfig reads Config from env with the shared defaults.
+func readConfig(env *config.Env) Config {
+	cfg := Config{
+		CentralDomains:   list(env.String("TENANCY_CENTRAL_DOMAINS", "localhost,127.0.0.1")),
+		Bootstrappers:    list(env.String("TENANCY_BOOTSTRAPPERS", "database,cache,filesystem,queue")),
+		CachePrefix:      env.String("TENANCY_CACHE_PREFIX", "tenant_%tenant%_"),
+		FilesystemSuffix: env.String("TENANCY_FILESYSTEM_SUFFIX", "tenant%tenant%"),
+		Header:           env.String("TENANCY_HEADER", "X-Tenant"),
+		QueryParameter:   env.String("TENANCY_QUERY_PARAMETER", "tenant"),
+		PathParameter:    env.String("TENANCY_PATH_PARAMETER", "tenant"),
+		ResolverCacheTTL: time.Duration(env.Int("TENANCY_RESOLVER_CACHE_TTL", 0)) * time.Second,
+		CreateDatabase:   env.Bool("TENANCY_CREATE_DATABASE", true),
+		MigrateDatabase:  env.Bool("TENANCY_MIGRATE_DATABASE", true),
+		SeedDatabase:     env.Bool("TENANCY_SEED_DATABASE", false),
+		DeleteDatabase:   env.Bool("TENANCY_DELETE_DATABASE", true),
+		QueueLifecycle:   env.Bool("TENANCY_QUEUE_LIFECYCLE", false),
+
+		TrustTenantDomains:   true,
+		MaxTenantConnections: 100,
+		ConnectionsPerTenant: 5,
+		PendingCount:         5,
+	}
+	cfg.Database = DatabaseConfig{
+		Prefix:             env.String("TENANCY_DB_PREFIX", "tenant"),
+		TemplateConnection: env.String("TENANCY_DB_TEMPLATE_CONNECTION", ""),
+		PostgresMode:       strings.ToLower(env.String("TENANCY_POSTGRES_MODE", "database")),
+	}
+	if suffix, ok := env.Lookup("TENANCY_DB_SUFFIX"); ok {
+		cfg.Database.Suffix, cfg.Database.suffixSet = suffix, true
+	}
+
+	return cfg
+}
+
+// list splits a comma separated setting, dropping blanks.
+func list(value string) []string {
+	var out []string
+	for part := range strings.SplitSeq(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, strings.ToLower(part))
+		}
+	}
+
+	return out
+}
+
+// enabled reports whether the built-in bootstrapper name is on.
+func (c Config) enabled(name string) bool {
+	for _, b := range c.Bootstrappers {
+		if b == name {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isCentral reports whether host is one of the central domains.
+func (c Config) isCentral(host string) bool {
+	host = strings.ToLower(host)
+	for _, d := range c.CentralDomains {
+		if d == host {
+			return true
+		}
+	}
+
+	return false
+}
+
+// replaceTenant replaces %tenant% in pattern with id.
+func replaceTenant(pattern, id string) string {
+	return strings.ReplaceAll(pattern, "%tenant%", id)
+}
