@@ -231,21 +231,34 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 
 // registerRoutes registers the application's tenant and central routes.
 func (t *Tenancy) registerRoutes(app *laravel.Registrar, cfg Config) {
-	tenant := []web.Middleware{cfg.Identification, PreventAccessFromCentralDomains{}}
 	if cfg.TenantRoutes != nil {
 		app.Web(func(route *routing.Router, appCfg *config.Config) {
-			cfg.TenantRoutes(route.Middleware(append(tenant, ScopeSessions{})...), appCfg)
+			cfg.TenantRoutes(tenantRouter(route, cfg).Middleware(ScopeSessions{}), appCfg)
 		})
 	}
 	if cfg.TenantAPIRoutes != nil {
 		app.API(func(route *routing.Router, appCfg *config.Config) {
-			cfg.TenantAPIRoutes(route.Middleware(tenant...), appCfg)
+			cfg.TenantAPIRoutes(tenantRouter(route, cfg), appCfg)
 		})
 	}
 	if cfg.CentralRoutes != nil && len(cfg.CentralDomains) > 0 {
 		app.Web(func(route *routing.Router, appCfg *config.Config) {
 			cfg.CentralRoutes(route.Domain(cfg.CentralDomains[0]).Middleware(CentralDomainsOnly{}), appCfg)
 		})
+	}
+}
+
+// tenantRouter returns route with cfg's identification attached. Host-based
+// identification also refuses central domains; path identification puts
+// the tenant parameter in front of every path.
+func tenantRouter(route *routing.Router, cfg Config) *routing.Router {
+	switch cfg.Identification.(type) {
+	case InitializeTenancyByPath, *InitializeTenancyByPath:
+		return route.Prefix("/{" + cfg.PathParameter + "}").Middleware(cfg.Identification)
+	case InitializeTenancyByRequestData, *InitializeTenancyByRequestData:
+		return route.Middleware(cfg.Identification)
+	default:
+		return route.Middleware(cfg.Identification, PreventAccessFromCentralDomains{})
 	}
 }
 

@@ -58,9 +58,12 @@ type Config struct {
 	// reads, such as /{tenant}/dashboard. TENANCY_PATH_PARAMETER; defaults to
 	// tenant.
 	PathParameter string
-	// ResolverCacheTTL caches domain → tenant lookups in the application's
-	// cache. Zero turns caching off. TENANCY_RESOLVER_CACHE_TTL in seconds;
-	// defaults to 0.
+	// ResolverCacheTTL caches domain → tenant lookups in memory, so a
+	// request doesn't query the central database to identify its tenant.
+	// Creating, updating, or deleting a tenant or domain through the package
+	// forgets its entries at once in this process; other processes see the
+	// change within the TTL. Zero turns caching off.
+	// TENANCY_RESOLVER_CACHE_TTL in seconds; defaults to 0.
 	ResolverCacheTTL time.Duration
 
 	// CreateDatabase creates a tenant's database when the tenant is created.
@@ -94,8 +97,10 @@ type Config struct {
 
 	// TenantRoutes are the application's tenant web routes. The package
 	// registers them in the web group with tenant identification
-	// (Identification) and PreventAccessFromCentralDomains attached, so a
-	// handler never has to think about which tenant it serves.
+	// (Identification), PreventAccessFromCentralDomains, and ScopeSessions
+	// attached, so a handler never has to think about which tenant it
+	// serves. With InitializeTenancyByPath, every path is prefixed with
+	// /{tenant} (PathParameter) and central domains are allowed.
 	TenantRoutes func(route *routing.Router, cfg *config.Config)
 	// TenantAPIRoutes are the application's tenant API routes, registered in
 	// the api group with the same middleware.
