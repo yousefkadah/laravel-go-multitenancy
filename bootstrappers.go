@@ -4,117 +4,110 @@ import (
 	"context"
 	"slices"
 
-	"go.laravel.com/log"
+	laravel "go.laravel.com"
+
+	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 )
 
-// Bootstrapper makes one part of the application tenant-aware when tenancy
-// initializes. Bootstrap returns a copy of ctx scoped to tenant. Add your
-// own with Config.ExtraBootstrappers:
-//
-//	type SearchPrefix struct{}
-//
-//	func (SearchPrefix) Name() string { return "search" }
-//
-//	func (SearchPrefix) Bootstrap(ctx context.Context, tenant *tenancy.Tenant) (context.Context, error) {
-//		return search.WithPrefix(ctx, "tenant_"+tenant.ID+"_"), nil
-//	}
-type Bootstrapper interface {
-	// Name identifies the bootstrapper, such as database.
-	Name() string
-	// Bootstrap returns a copy of ctx scoped to tenant.
-	Bootstrap(ctx context.Context, tenant *Tenant) (context.Context, error)
-}
+// The bootstrappers of the bootstrapper folder.
+type (
+	// Bootstrapper makes one part of the application tenant-aware. See
+	// [bootstrapper.Bootstrapper].
+	Bootstrapper = bootstrapper.Bootstrapper
+	// Reverter is a Bootstrapper that undoes its scope when tenancy ends.
+	Reverter = bootstrapper.Reverter
+	// BootstrapperKind names a bootstrapper, such as database.
+	BootstrapperKind = bootstrapper.Kind
+	// TenantDisk is a storage disk scoped to a tenant. See
+	// [bootstrapper.TenantDisk].
+	TenantDisk = bootstrapper.TenantDisk
+)
 
-// Reverter is a [Bootstrapper] that undoes its scope when tenancy ends.
-type Reverter interface {
-	Revert(ctx context.Context) context.Context
-}
-
-// builtInBootstrappers returns the bootstrappers cfg turns on, in a fixed
-// order, followed by cfg.ExtraBootstrappers.
-func builtInBootstrappers(cfg Config) []Bootstrapper {
-	var boots []Bootstrapper
-	for _, boot := range []Bootstrapper{databaseBootstrapper{}, cacheBootstrapper{}, filesystemBootstrapper{}, queueBootstrapper{}, redisBootstrapper{}} {
-		if cfg.enabled(boot.Name()) {
-			boots = append(boots, boot)
+// registry returns the built-in bootstrappers for cfg, with
+// cfg.ExtraBootstrappers of a built-in kind replacing that built-in.
+func (t *Tenancy) registry(cfg Config) bootstrapper.Registry {
+	registry := bootstrapper.Registry{
+		bootstrapper.Database:   bootstrapper.DatabaseBootstrapper{Connections: t.dbs},
+		bootstrapper.Cache:      bootstrapper.CacheBootstrapper{Prefix: cfg.CachePrefix},
+		bootstrapper.Filesystem: bootstrapper.FilesystemBootstrapper{Suffix: cfg.FilesystemSuffix},
+		bootstrapper.Queue:      bootstrapper.QueueBootstrapper{},
+		bootstrapper.Session:    bootstrapper.SessionBootstrapper{},
+		bootstrapper.Redis:      bootstrapper.RedisBootstrapper{Prefix: cfg.CachePrefix},
+		bootstrapper.Log:        bootstrapper.LogBootstrapper{},
+		bootstrapper.URL:        bootstrapper.URLBootstrapper{Generate: t.URL},
+	}
+	for _, extra := range cfg.ExtraBootstrappers {
+		if extra.Kind().Valid() {
+			registry[extra.Kind()] = extra
 		}
 	}
 
-	return append(boots, cfg.ExtraBootstrappers...)
+	return registry
 }
 
-func (t *Tenancy) bootstrappers() []Bootstrapper {
+// selectBootstrappers returns the bootstrappers that run, in order: the
+// built-in kinds cfg turns on, then the extra ones of kinds of their own.
+func (t *Tenancy) selectBootstrappers(cfg Config) []bootstrapper.Bootstrapper {
+	boots := t.registry(cfg).Select(cfg.Bootstrappers)
+	for _, extra := range cfg.ExtraBootstrappers {
+		if !extra.Kind().Valid() {
+			boots = append(boots, extra)
+		}
+	}
+
+	return boots
+}
+
+func (t *Tenancy) bootstrappers() []bootstrapper.Bootstrapper {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
 	return slices.Clone(t.boots)
 }
 
-// databaseBootstrapper binds ctx to the tenant's database, so models, the
-// query builder, raw db calls, and transactions all run there.
-type databaseBootstrapper struct{}
-
-func (databaseBootstrapper) Name() string { return "database" }
-
-func (databaseBootstrapper) Bootstrap(ctx context.Context, tenant *Tenant) (context.Context, error) {
-	conn, err := From(ctx).Connection(ctx, tenant)
-	if err != nil {
-		return ctx, err
+// installCache makes the package's store the application's default cache
+// store, wrapping the store CACHE_STORE named, so every cache call in a
+// tenant gets the tenant's prefix without the application changing
+// anything.
+func installCache(app *laravel.Registrar) {
+	cfg := app.Config()
+	inner := cfg.Cache.Store
+	if inner == "" || inner == bootstrapper.StoreName {
+		return
 	}
-
-	return conn.Context(ctx), nil
+	app.CacheStore(bootstrapper.StoreName, bootstrapper.NewStore(inner))
+	cfg.Cache.Store = bootstrapper.StoreName
 }
 
-// cacheBootstrapper turns on the tenant prefix of the package's cache store.
-// The store reads the tenant from ctx, so the bootstrapper only marks ctx.
-type cacheBootstrapper struct{}
+// Storage returns the default disk, scoped to ctx's tenant: every path goes
+// under the tenant's directory. Swapping storage.From(r) for
+// tenancy.Storage(r) is the only change:
+//
+//	err := tenancy.Storage(r).Put(r, "avatars/1.png", png)
+func Storage(ctx context.Context) *TenantDisk { return bootstrapper.Storage(ctx) }
 
-func (cacheBootstrapper) Name() string { return "cache" }
+// Disk returns the disk named name, scoped to ctx's tenant.
+func Disk(ctx context.Context, name string) *TenantDisk { return bootstrapper.Disk(ctx, name) }
 
-func (cacheBootstrapper) Bootstrap(ctx context.Context, _ *Tenant) (context.Context, error) {
-	return ctx, nil
-}
-
-// filesystemBootstrapper turns on tenant disks for [Storage] and [Disk].
-type filesystemBootstrapper struct{}
-
-func (filesystemBootstrapper) Name() string { return "filesystem" }
-
-func (filesystemBootstrapper) Bootstrap(ctx context.Context, _ *Tenant) (context.Context, error) {
-	return ctx, nil
-}
-
-// queueBootstrapper carries the tenant's ID into every job, listener, mail,
-// and notification queued from ctx.
-type queueBootstrapper struct{}
-
-func (queueBootstrapper) Name() string { return "queue" }
-
-func (queueBootstrapper) Bootstrap(ctx context.Context, tenant *Tenant) (context.Context, error) {
-	return log.WithHidden(ctx, hiddenTenantKey, tenant.ID), nil
-}
-
-func (queueBootstrapper) Revert(ctx context.Context) context.Context {
-	return log.WithoutHidden(ctx, hiddenTenantKey)
-}
-
-// redisBootstrapper turns on the tenant prefix of [RedisKey].
-type redisBootstrapper struct{}
-
-func (redisBootstrapper) Name() string { return "redis" }
-
-func (redisBootstrapper) Bootstrap(ctx context.Context, _ *Tenant) (context.Context, error) {
-	return ctx, nil
-}
+// CacheKey returns the key under which the package's store keeps key for
+// ctx's tenant, without CACHE_PREFIX. It's for debugging and tests.
+func CacheKey(ctx context.Context, key string) string { return bootstrapper.CacheKey(ctx, key) }
 
 // RedisKey returns key with the tenant's prefix when the redis bootstrapper
 // is on and ctx runs in a tenant, for Redis keys of your own:
 //
 //	err := redis.From(ctx).Set(ctx, tenancy.RedisKey(ctx, "counter"), 1, 0).Err()
-func RedisKey(ctx context.Context, key string) string {
-	if !scopedBy(ctx, "redis") {
-		return key
-	}
+func RedisKey(ctx context.Context, key string) string { return bootstrapper.RedisKey(ctx, key) }
 
-	return replaceTenant(From(ctx).Config().CachePrefix, ID(ctx)) + key
+// TenantOfPayload returns the ID of the tenant that dispatched the queued
+// job with payload, or "" for a job dispatched outside tenants. It's for
+// custom workers.
+func TenantOfPayload(payload []byte) string { return bootstrapper.TenantOfPayload(payload) }
+
+// TenantURL returns the absolute URL of path on the primary domain of the
+// tenant ctx runs in, such as for a link in a queued job's mail. Inside a
+// tenant's request, Laravel's own urls.To and urls.Route already use the
+// tenant's host.
+func TenantURL(ctx context.Context, path string) (string, error) {
+	return bootstrapper.TenantURL(ctx, path)
 }

@@ -1,9 +1,7 @@
 package tenancy
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -215,22 +213,4 @@ func (t *Tenancy) jobContext(ctx context.Context, payload []byte) (context.Conte
 	}
 
 	return t.Initialize(ctx, tenant)
-}
-
-// TenantOfPayload returns the ID of the tenant that dispatched the queued
-// job with payload, or "" for a job dispatched outside tenants. It's for
-// custom workers.
-func TenantOfPayload(payload []byte) string {
-	var p struct {
-		Hidden map[string]json.RawMessage `json:"hidden_context"`
-	}
-	if json.Unmarshal(payload, &p) != nil {
-		return ""
-	}
-	var id string
-	if json.Unmarshal(p.Hidden[hiddenTenantKey], &id) != nil {
-		return ""
-	}
-
-	return cmp.Or(id, "")
 }

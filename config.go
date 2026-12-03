@@ -3,6 +3,7 @@ package tenancy
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
@@ -31,13 +33,16 @@ type Config struct {
 	// localhost,127.0.0.1.
 	CentralDomains []string
 
-	// Bootstrappers names the built-in bootstrappers that run when tenancy
-	// initializes: database, cache, filesystem, queue, redis.
+	// Bootstrappers are the built-in bootstrappers that run when tenancy
+	// initializes, of database, cache, filesystem, queue, and redis; the
+	// session, log, and url ones always run (see bootstrapper.AlwaysOn).
 	// TENANCY_BOOTSTRAPPERS, comma separated; defaults to
-	// database,cache,filesystem,queue.
-	Bootstrappers []string
-	// ExtraBootstrappers run after the built-in ones, in order.
-	ExtraBootstrappers []Bootstrapper
+	// database,cache,filesystem,queue. An unknown name fails at startup.
+	Bootstrappers []bootstrapper.Kind
+	// ExtraBootstrappers are bootstrappers of your own. One whose Kind is a
+	// built-in kind replaces that built-in; the others run after the
+	// built-in ones, in order.
+	ExtraBootstrappers []bootstrapper.Bootstrapper
 
 	// Database configures the tenant databases.
 	Database DatabaseConfig
@@ -190,7 +195,6 @@ func readConfig(env *config.Env) (Config, error) {
 	var errs []error
 	cfg := Config{
 		CentralDomains:   list(env.String("TENANCY_CENTRAL_DOMAINS", "localhost,127.0.0.1")),
-		Bootstrappers:    list(env.String("TENANCY_BOOTSTRAPPERS", "database,cache,filesystem,queue")),
 		CachePrefix:      env.String("TENANCY_CACHE_PREFIX", "tenant_%tenant%_"),
 		FilesystemSuffix: env.String("TENANCY_FILESYSTEM_SUFFIX", "tenant%tenant%"),
 		Header:           env.String("TENANCY_HEADER", "X-Tenant"),
@@ -212,6 +216,9 @@ func readConfig(env *config.Env) (Config, error) {
 		Prefix:             env.String("TENANCY_DB_PREFIX", "tenant"),
 		TemplateConnection: env.String("TENANCY_DB_TEMPLATE_CONNECTION", ""),
 	}
+	kinds, err := bootstrapper.ParseKinds(env.String("TENANCY_BOOTSTRAPPERS", "database,cache,filesystem,queue"))
+	errs = append(errs, err)
+	cfg.Bootstrappers = kinds
 	mode, err := database.ParsePostgresMode(env.String("TENANCY_POSTGRES_MODE", "database"))
 	errs = append(errs, err)
 	cfg.Database.PostgresMode = mode
@@ -234,15 +241,9 @@ func list(value string) []string {
 	return out
 }
 
-// enabled reports whether the built-in bootstrapper name is on.
-func (c Config) enabled(name string) bool {
-	for _, b := range c.Bootstrappers {
-		if b == name {
-			return true
-		}
-	}
-
-	return false
+// enabled reports whether the built-in bootstrapper of kind is on.
+func (c Config) enabled(kind bootstrapper.Kind) bool {
+	return slices.Contains(c.Bootstrappers, kind) || slices.Contains(bootstrapper.AlwaysOn, kind)
 }
 
 // isCentral reports whether host is one of the central domains.
@@ -255,9 +256,4 @@ func (c Config) isCentral(host string) bool {
 	}
 
 	return false
-}
-
-// replaceTenant replaces %tenant% in pattern with id.
-func replaceTenant(pattern, id string) string {
-	return strings.ReplaceAll(pattern, "%tenant%", id)
 }

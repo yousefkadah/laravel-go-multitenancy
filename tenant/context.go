@@ -28,7 +28,7 @@ func scopeOf(ctx context.Context) *scope {
 // the database to return to; nil keeps the one ctx remembers.
 func WithCurrent(ctx context.Context, t *Tenant, central *db.DB) context.Context {
 	if central == nil {
-		central = CentralDB(ctx)
+		central = remembered(ctx)
 	}
 
 	return context.WithValue(ctx, scopeKey{}, &scope{tenant: t, central: central})
@@ -37,7 +37,19 @@ func WithCurrent(ctx context.Context, t *Tenant, central *db.DB) context.Context
 // WithoutCurrent returns a copy of ctx with no current tenant that still
 // remembers the central database.
 func WithoutCurrent(ctx context.Context) context.Context {
-	return context.WithValue(ctx, scopeKey{}, &scope{central: CentralDB(ctx)})
+	return context.WithValue(ctx, scopeKey{}, &scope{central: remembered(ctx)})
+}
+
+// remembered returns the central database of ctx, or nil when ctx doesn't
+// come from an application, such as in a unit test.
+func remembered(ctx context.Context) (central *db.DB) {
+	defer func() {
+		if recover() != nil {
+			central = nil
+		}
+	}()
+
+	return CentralDB(ctx)
 }
 
 // Current returns the tenant that ctx runs in.

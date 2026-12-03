@@ -6,24 +6,10 @@ import (
 	"fmt"
 
 	"go.laravel.com/event"
-	"go.laravel.com/log"
 
+	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
-
-// scopedKey is the context key of the bootstrappers that ran, by name.
-type scopedKey struct{}
-
-// hiddenTenantKey is the hidden log value that carries the tenant's ID into
-// queued jobs. The Laravel Rust package uses the same name.
-const hiddenTenantKey = "tenancy_tenant"
-
-// scopedBy reports whether the bootstrapper name ran for ctx's tenant.
-func scopedBy(ctx context.Context, name string) bool {
-	scoped, _ := ctx.Value(scopedKey{}).(map[string]bool)
-
-	return Initialized(ctx) && scoped[name]
-}
 
 // Initialize returns a copy of ctx that runs in tenant: its queries use the
 // tenant's database, its cache keys the tenant's prefix, its queued jobs run
@@ -54,16 +40,9 @@ func (t *Tenancy) Initialize(ctx context.Context, tn *Tenant) (context.Context, 
 		return ctx, err
 	}
 	ctx = tenant.WithCurrent(ctx, tn, nil)
-	scoped := map[string]bool{}
-	ctx = context.WithValue(ctx, scopedKey{}, scoped)
-	ctx = log.With(ctx, "tenant", tn.ID)
-	for _, boot := range t.bootstrappers() {
-		next, err := boot.Bootstrap(ctx, tn)
-		if err != nil {
-			return ctx, fmt.Errorf("tenancy: the %s bootstrapper couldn't start tenant %s: %w", boot.Name(), tn.ID, err)
-		}
-		ctx = next
-		scoped[boot.Name()] = true
+	ctx, err := bootstrapper.Run(ctx, tn, t.bootstrappers())
+	if err != nil {
+		return ctx, err
 	}
 	if err := event.Dispatch(ctx, TenancyInitialized{Tenant: tn}); err != nil {
 		return ctx, err
@@ -87,15 +66,9 @@ func (t *Tenancy) end(ctx context.Context, dispatch bool) context.Context {
 	if dispatch {
 		_ = event.Dispatch(ctx, EndingTenancy{Tenant: tn})
 	}
-	for _, boot := range t.bootstrappers() {
-		if reverter, ok := boot.(Reverter); ok && scopedBy(ctx, boot.Name()) {
-			ctx = reverter.Revert(ctx)
-		}
-	}
+	ctx = bootstrapper.Revert(ctx, t.bootstrappers())
 	ctx = tenant.CentralDB(ctx).Context(ctx)
-	ctx = log.WithoutHidden(log.Without(ctx, "tenant"), hiddenTenantKey)
 	ctx = tenant.WithoutCurrent(ctx)
-	ctx = context.WithValue(ctx, scopedKey{}, map[string]bool(nil))
 	if dispatch {
 		_ = event.Dispatch(ctx, TenancyEnded{Tenant: tn})
 	}

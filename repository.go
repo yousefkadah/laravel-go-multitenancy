@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/event"
 	"go.laravel.com/queue"
 
+	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
@@ -104,7 +105,7 @@ func (t *Tenancy) Create(ctx context.Context, nt NewTenant) (*Tenant, error) {
 		tn.Data.V = maps.Clone(nt.Data)
 	}
 	cctx := tenant.Central(ctx)
-	if cfg := t.Config(); cfg.enabled("database") && cfg.CreateDatabase && tn.ManagesDatabase() {
+	if cfg := t.Config(); cfg.enabled(bootstrapper.Database) && cfg.CreateDatabase && tn.ManagesDatabase() {
 		// Refuse before the tenant exists rather than after.
 		if exists, err := t.DatabaseExists(cctx, tn); err != nil {
 			return nil, err
@@ -160,7 +161,7 @@ func (t *Tenancy) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	cfg := t.Config()
-	deleteDatabase := cfg.DeleteDatabase && tn.ManagesDatabase() && cfg.enabled("database")
+	deleteDatabase := cfg.DeleteDatabase && tn.ManagesDatabase() && cfg.enabled(bootstrapper.Database)
 	queued := deleteDatabase && cfg.QueueLifecycle
 	if deleteDatabase && !queued {
 		if err := t.DeleteDatabase(cctx, tn); err != nil {
@@ -234,7 +235,7 @@ func (t *Tenancy) RemoveDomain(ctx context.Context, domain string) error {
 // migrate it, and seed it, each as Config says.
 func (t *Tenancy) SetUpDatabase(ctx context.Context, tn *Tenant) error {
 	cfg := t.Config()
-	if !cfg.enabled("database") {
+	if !cfg.enabled(bootstrapper.Database) {
 		return nil
 	}
 	if cfg.CreateDatabase && tn.ManagesDatabase() {

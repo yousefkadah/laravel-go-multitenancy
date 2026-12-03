@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"go.laravel.com/log"
+	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"go.laravel.com/queue"
 )
 
@@ -95,8 +95,8 @@ func Restore(ctx context.Context) (context.Context, error) {
 	if Initialized(ctx) {
 		return ctx, nil
 	}
-	id, ok := log.Hidden[string](ctx, hiddenTenantKey)
-	if !ok || id == "" {
+	id := bootstrapper.QueuedTenant(ctx)
+	if id == "" {
 		return ctx, nil
 	}
 	t := From(ctx)

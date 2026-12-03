@@ -26,7 +26,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	laravel "go.laravel.com"
@@ -36,6 +35,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
@@ -52,7 +52,7 @@ type Tenancy struct {
 	app      *laravel.App
 	dbs      *database.Databases
 	repo     tenant.Repository
-	boots    []Bootstrapper
+	boots    []bootstrapper.Bootstrapper
 	resolved *resolverCache
 	features []Feature
 
@@ -150,8 +150,8 @@ func (t *Tenancy) Register(app *laravel.Registrar) error {
 	app.Jobs(SetUpTenantDatabase{}, DeleteTenantDatabase{})
 	app.ViewFuncs(viewFuncs)
 
-	if cfg.enabled("cache") {
-		t.installCache(app)
+	if cfg.enabled(bootstrapper.Cache) {
+		installCache(app)
 	}
 	app.Middleware(func(m *laravel.Middleware) {
 		if cfg.TrustTenantDomains {
@@ -201,18 +201,8 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 		return fmt.Errorf("Config.Database.PostgresMode is %q: use database.PostgresDatabase or database.PostgresSchema", cfg.Database.PostgresMode)
 	}
 
-	var errs []error
-	known := []string{"database", "cache", "filesystem", "queue", "redis"}
-	for _, name := range cfg.Bootstrappers {
-		if !slices.Contains(known, name) {
-			errs = append(errs, fmt.Errorf("TENANCY_BOOTSTRAPPERS names %q, which isn't a bootstrapper: use %s", name, strings.Join(known, ", ")))
-		}
-	}
-	if cfg.enabled("database") && len(cfg.Drivers) == 0 {
-		errs = append(errs, errors.New("tenant databases need database drivers: install the package with tenancy.Install(options), which uses Options.Drivers, or set Config.Drivers"))
-	}
-	if err := errors.Join(errs...); err != nil {
-		return err
+	if cfg.enabled(bootstrapper.Database) && len(cfg.Drivers) == 0 {
+		return errors.New("tenant databases need database drivers: install the package with tenancy.Install(options), which uses Options.Drivers, or set Config.Drivers")
 	}
 
 	dbs := database.New(database.Options{
@@ -237,7 +227,7 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 	t.repo = cfg.Repository
 	t.dbs = dbs
 	t.resolved = newResolverCache()
-	t.boots = builtInBootstrappers(cfg)
+	t.boots = t.selectBootstrappers(cfg)
 	t.features = cfg.Features
 
 	return nil
