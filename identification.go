@@ -41,6 +41,9 @@ type (
 	Universal = universal.Universal
 	// Resolver finds the tenant of a request. See [identification.Resolver].
 	Resolver = identification.Resolver
+	// CachedResolver caches another resolver's lookups. Make one with
+	// identification.Cached. See [identification.CachedResolver].
+	CachedResolver = identification.CachedResolver
 	// TenantNotFoundHandler renders requests whose tenant couldn't be
 	// identified. See [identification.TenantNotFoundHandler].
 	TenantNotFoundHandler = identification.TenantNotFoundHandler

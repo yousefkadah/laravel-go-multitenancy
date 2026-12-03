@@ -1,24 +1,3 @@
-// Package tenancy adds automatic multi-tenancy to Laravel Go applications.
-//
-// Install it with one line in bootstrap/app.go and put your tenant routes in
-// Config.TenantRoutes. From then on, every request to a tenant's domain runs
-// in that tenant: models, the query builder, raw db calls, transactions,
-// cache, queued jobs, and logs all use the tenant's database, cache prefix,
-// and context, without passing a tenant around:
-//
-//	func Options() laravel.Options {
-//		return tenancy.Install(laravel.Options{
-//			Drivers:    []db.Driver{postgres.Driver},
-//			Migrations: migrations.All,
-//			// ...
-//		}, func(cfg *tenancy.Config) {
-//			cfg.TenantRoutes = routes.Tenant
-//			cfg.TenantMigrations = migrations.Tenant
-//		})
-//	}
-//
-// This is a community package. It isn't affiliated with or endorsed by
-// Laravel.
 package tenancy
 
 import (
@@ -28,7 +7,6 @@ import (
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
-	"go.laravel.com/db"
 
 	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
@@ -130,35 +108,6 @@ func (t *Tenancy) application() (*laravel.App, bool) {
 	defer t.mu.RUnlock()
 
 	return t.app, t.app != nil
-}
-
-// Databases returns the tenant databases: their names, managers, and
-// connection pools.
-func (t *Tenancy) Databases() *database.Databases {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-
-	return t.dbs
-}
-
-// Target returns the description of the tenant's database and the manager
-// that handles it.
-func (t *Tenancy) Target(ctx context.Context, tn *Tenant) (*DatabaseTarget, DatabaseManager, error) {
-	return t.Databases().Target(ctx, tn)
-}
-
-// Connection returns the connection pool of the tenant's database, opening
-// it on first use. Pools are reused across requests and closed when the
-// least recently used one has to make room (Config.MaxTenantConnections).
-func (t *Tenancy) Connection(ctx context.Context, tn *Tenant) (*db.DB, error) {
-	return t.Databases().Connection(ctx, tn)
-}
-
-// Close closes every tenant connection pool.
-func (t *Tenancy) Close() {
-	if dbs := t.Databases(); dbs != nil {
-		dbs.Close()
-	}
 }
 
 // identification returns the identification service.

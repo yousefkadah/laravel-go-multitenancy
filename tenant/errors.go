@@ -21,6 +21,7 @@ type NotFoundError struct {
 	Value string
 }
 
+// Error describes the error.
 func (e *NotFoundError) Error() string {
 	return fmt.Sprintf("tenancy: no tenant has the %s %q", e.By, e.Value)
 }
@@ -34,6 +35,7 @@ func (e *NotFoundError) StatusCode() int { return 404 }
 // InvalidIDError is returned for a tenant ID that [ValidID] rejects.
 type InvalidIDError struct{ ID string }
 
+// Error describes the error.
 func (e *InvalidIDError) Error() string {
 	return fmt.Sprintf("tenancy: the tenant ID %q isn't valid: use letters, digits, dashes, and underscores", e.ID)
 }

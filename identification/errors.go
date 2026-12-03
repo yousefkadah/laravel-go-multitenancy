@@ -22,7 +22,10 @@ type statusError struct {
 	status  int
 }
 
-func (e *statusError) Error() string   { return e.message }
+// Error returns the message.
+func (e *statusError) Error() string { return e.message }
+
+// StatusCode returns the status.
 func (e *statusError) StatusCode() int { return e.status }
 
 // Error is returned when a request's tenant couldn't be identified. It
@@ -37,6 +40,7 @@ type Error struct {
 	Err error
 }
 
+// Error describes the error.
 func (e *Error) Error() string {
 	return fmt.Sprintf("tenancy: the tenant couldn't be identified by %s %q: %v", e.Strategy, e.Identifier, e.Err)
 }

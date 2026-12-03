@@ -48,6 +48,7 @@ var ErrOtherTenant = &otherTenantError{}
 
 type otherTenantError struct{}
 
+// Error describes the error.
 func (*otherTenantError) Error() string {
 	return "tenancy: the row belongs to another tenant"
 }

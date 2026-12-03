@@ -17,6 +17,7 @@ var ErrAlreadyExists = errors.New("tenancy: database already exists")
 // plain identifier, so a name never reaches DDL or a path unchecked.
 type InvalidNameError struct{ Name string }
 
+// Error describes the error.
 func (e *InvalidNameError) Error() string {
 	return fmt.Sprintf("tenancy: the database name %q isn't valid: use letters, digits, dashes, underscores, and dots", e.Name)
 }
@@ -35,6 +36,7 @@ type AlreadyExistsError struct {
 	Database string
 }
 
+// Error describes the error.
 func (e *AlreadyExistsError) Error() string {
 	return fmt.Sprintf("tenancy: tenant %s's database %s already exists: delete it, or set the tenant's tenancy_create_database to false to use it", e.Tenant, e.Database)
 }

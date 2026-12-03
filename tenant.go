@@ -3,8 +3,6 @@ package tenancy
 import (
 	"context"
 
-	"github.com/yousefkadah/laravel-go-multitenancy/database"
-	"github.com/yousefkadah/laravel-go-multitenancy/events"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -26,6 +24,9 @@ type (
 	NotFoundError = tenant.NotFoundError
 	// InvalidIDError is returned for a tenant ID that [ValidID] rejects.
 	InvalidIDError = tenant.InvalidIDError
+	// CachedTenantRepository caches another repository's lookups. Make one
+	// with tenant.Cached. See [tenant.CachedRepository].
+	CachedTenantRepository = tenant.CachedRepository
 )
 
 // Reserved data keys, shared with the Laravel Rust package. See the tenant
@@ -77,58 +78,3 @@ func Central(ctx context.Context) context.Context { return tenant.Central(ctx) }
 func RunCentral(ctx context.Context, fn func(ctx context.Context) error) error {
 	return fn(Central(ctx))
 }
-
-// The tenant databases of the database folder.
-type (
-	// DatabaseManager creates, deletes, and connects to tenant databases of
-	// one driver. See [database.Manager].
-	DatabaseManager = database.Manager
-	// DatabaseTarget describes one tenant's database. See [database.Target].
-	DatabaseTarget = database.Target
-	// DatabaseDriver is the kind of database server, such as postgres.
-	DatabaseDriver = database.Driver
-	// PostgresMode is database (a database per tenant) or schema.
-	PostgresMode = database.PostgresMode
-	// DatabaseExistsError is returned when a new tenant's database already
-	// exists. See [database.AlreadyExistsError].
-	DatabaseExistsError = database.AlreadyExistsError
-)
-
-// Database errors usable with errors.Is.
-var (
-	// ErrInvalidDatabaseName matches a database name that isn't a plain
-	// identifier.
-	ErrInvalidDatabaseName = database.ErrInvalidName
-	// ErrDatabaseAlreadyExists matches every *DatabaseExistsError.
-	ErrDatabaseAlreadyExists = database.ErrAlreadyExists
-)
-
-// The events of the events folder, so listeners import one path. Each is
-// the same type as its events.X original.
-type (
-	TenantCreating                = events.TenantCreating
-	TenantCreated                 = events.TenantCreated
-	TenantUpdated                 = events.TenantUpdated
-	TenantDeleting                = events.TenantDeleting
-	TenantDeleted                 = events.TenantDeleted
-	DomainCreated                 = events.DomainCreated
-	DomainDeleted                 = events.DomainDeleted
-	CreatingDatabase              = events.CreatingDatabase
-	DatabaseCreated               = events.DatabaseCreated
-	MigratingDatabase             = events.MigratingDatabase
-	DatabaseMigrated              = events.DatabaseMigrated
-	SeedingDatabase               = events.SeedingDatabase
-	DatabaseSeeded                = events.DatabaseSeeded
-	RollingBackDatabase           = events.RollingBackDatabase
-	DatabaseRolledBack            = events.DatabaseRolledBack
-	DeletingDatabase              = events.DeletingDatabase
-	DatabaseDeleted               = events.DatabaseDeleted
-	InitializingTenancy           = events.InitializingTenancy
-	TenancyInitialized            = events.TenancyInitialized
-	EndingTenancy                 = events.EndingTenancy
-	TenancyEnded                  = events.TenancyEnded
-	TenantMaintenanceModeEnabled  = events.TenantMaintenanceModeEnabled
-	TenantMaintenanceModeDisabled = events.TenantMaintenanceModeDisabled
-	PendingTenantCreated          = events.PendingTenantCreated
-	PendingTenantPulled           = events.PendingTenantPulled
-)

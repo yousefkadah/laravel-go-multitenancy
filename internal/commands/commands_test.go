@@ -31,14 +31,6 @@ func (*addNote) Run(ctx context.Context, c *console.Console) error {
 	return db.Table("notes").Insert(ctx, db.Values{"body": c.Args[0]})
 }
 
-func must[T any](v T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-
-	return v
-}
-
 func TestTenantCommands(t *testing.T) {
 	a := testapp.New(t, testapp.Setup{Options: func(options *laravel.Options) {
 		options.Commands = []laravel.Command{&addNote{}}
