@@ -15,6 +15,8 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/db"
+
+	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
 type configConnection = config.Connection
@@ -80,17 +82,17 @@ func checkName(name string) error {
 }
 
 // Target returns the description of tenant's database.
-func (t *Tenancy) Target(ctx context.Context, tenant *Tenant) (*DatabaseTarget, DatabaseManager, error) {
+func (t *Tenancy) Target(ctx context.Context, tn *Tenant) (*DatabaseTarget, DatabaseManager, error) {
 	t.mu.RLock()
 	cfg, appCfg, managers := t.cfg, t.appCfg, t.managers
 	t.mu.RUnlock()
 
-	connection := cmp.Or(tenant.String(DataDBConnection), cfg.Database.TemplateConnection)
+	connection := cmp.Or(tn.String(DataDBConnection), cfg.Database.TemplateConnection)
 	template, err := templateConnection(appCfg.Database.Connection, appCfg.Database.Default, appCfg.Database.Connections, connection)
 	if err != nil {
 		return nil, nil, err
 	}
-	if override := tenant.String(DataDBURL); override != "" {
+	if override := tn.String(DataDBURL); override != "" {
 		template.URL = override
 	}
 	scheme, _, _ := strings.Cut(template.URL, ":")
@@ -104,25 +106,25 @@ func (t *Tenancy) Target(ctx context.Context, tenant *Tenant) (*DatabaseTarget, 
 	if !cfg.Database.suffixSet && scheme == "sqlite" {
 		suffix = ".sqlite"
 	}
-	name := cmp.Or(tenant.String(DataDBName), cfg.Database.Prefix+tenant.ID+suffix)
+	name := cmp.Or(tn.String(DataDBName), cfg.Database.Prefix+tn.ID+suffix)
 	if err := checkName(name); err != nil {
 		return nil, nil, err
 	}
 
 	target := &DatabaseTarget{
-		Tenant:   tenant,
+		Tenant:   tn,
 		Name:     name,
-		Template: db.Config{URL: template.URL, MaxConnections: cfg.ConnectionsPerTenant, TimePrecision: template.TimePrecision, Init: template.Init, Name: "tenant:" + tenant.ID},
-		Central:  centralDB(ctx),
+		Template: db.Config{URL: template.URL, MaxConnections: cfg.ConnectionsPerTenant, TimePrecision: template.TimePrecision, Init: template.Init, Name: "tenant:" + tn.ID},
+		Central:  tenant.CentralDB(ctx),
 		Drivers:  cfg.Drivers,
 		BasePath: appCfg.App.BasePath,
 	}
-	if tenant.String(DataDBURL) != "" {
+	if tn.String(DataDBURL) != "" {
 		target.Config = target.Template
 	} else if err := manager.Configure(target); err != nil {
 		return nil, nil, err
 	}
-	if err := applyCredentials(target, tenant); err != nil {
+	if err := applyCredentials(target, tn); err != nil {
 		return nil, nil, err
 	}
 
@@ -152,8 +154,8 @@ func templateConnection(base configConnection, defaultName string, named map[str
 
 // applyCredentials applies a tenant's tenancy_db_username, _password, and
 // _host to its URL.
-func applyCredentials(target *DatabaseTarget, tenant *Tenant) error {
-	user, password, host := tenant.String(DataDBUsername), tenant.String(DataDBPassword), tenant.String(DataDBHost)
+func applyCredentials(target *DatabaseTarget, tn *Tenant) error {
+	user, password, host := tn.String(DataDBUsername), tn.String(DataDBPassword), tn.String(DataDBHost)
 	if user == "" && password == "" && host == "" {
 		return nil
 	}
@@ -182,14 +184,14 @@ func applyCredentials(target *DatabaseTarget, tenant *Tenant) error {
 // Connection returns the connection pool of tenant's database, opening it on
 // first use. Pools are reused across requests and closed when the least
 // recently used one has to make room (Config.MaxTenantConnections).
-func (t *Tenancy) Connection(ctx context.Context, tenant *Tenant) (*db.DB, error) {
-	target, _, err := t.Target(ctx, tenant)
+func (t *Tenancy) Connection(ctx context.Context, tn *Tenant) (*db.DB, error) {
+	target, _, err := t.Target(ctx, tn)
 	if err != nil {
 		return nil, err
 	}
-	key := tenant.ID + "\x00" + target.Config.URL + "\x00" + strings.Join(target.Config.Init, ";")
+	key := tn.ID + "\x00" + target.Config.URL + "\x00" + strings.Join(target.Config.Init, ";")
 
-	return t.conns.get(key, tenant.ID, func() (*db.DB, error) {
+	return t.conns.get(key, tn.ID, func() (*db.DB, error) {
 		cfg := target.Config
 		cfg.BasePath = target.BasePath
 		conn, err := db.Open(cfg, target.Drivers...)
@@ -212,16 +214,16 @@ type connections struct {
 }
 
 type pool struct {
-	conn   *db.DB
-	tenant string
-	used   time.Time
+	conn *db.DB
+	tn   string
+	used time.Time
 }
 
 func newConnections(max int) *connections {
 	return &connections{max: max, pools: map[string]*pool{}}
 }
 
-func (c *connections) get(key, tenant string, open func() (*db.DB, error)) (*db.DB, error) {
+func (c *connections) get(key, tn string, open func() (*db.DB, error)) (*db.DB, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if p, ok := c.pools[key]; ok {
@@ -235,7 +237,7 @@ func (c *connections) get(key, tenant string, open func() (*db.DB, error)) (*db.
 	if len(c.pools) >= c.max {
 		c.evictOldest()
 	}
-	c.pools[key] = &pool{conn: conn, tenant: tenant, used: time.Now()}
+	c.pools[key] = &pool{conn: conn, tn: tn, used: time.Now()}
 
 	return conn, nil
 }
@@ -256,11 +258,11 @@ func (c *connections) evictOldest() {
 }
 
 // forget closes every pool of tenant, such as after its database is deleted.
-func (c *connections) forget(tenant string) {
+func (c *connections) forget(tn string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, p := range c.pools {
-		if p.tenant == tenant {
+		if p.tn == tn {
 			delete(c.pools, key)
 			_ = p.conn.Close()
 		}

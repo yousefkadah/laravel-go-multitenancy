@@ -21,6 +21,8 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/urls"
 	"go.laravel.com/web"
+
+	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
 // Impersonation lets someone in the central application sign in to a
@@ -87,16 +89,16 @@ type impersonationToken struct {
 }
 
 func (f Impersonation) handle(r *web.Request) *web.Response {
-	tenant, ok := Current(r)
+	tn, ok := Current(r)
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
-	ctx := centralCtx(r)
+	ctx := tenant.Central(r)
 	tokens, err := db.Table(impersonationTable).WhereEq("token", r.PathValue("token")).Get[impersonationToken](ctx)
 	if err != nil {
 		return web.Fail(err)
 	}
-	if len(tokens) == 0 || tokens[0].TenantID != tenant.ID {
+	if len(tokens) == 0 || tokens[0].TenantID != tn.ID {
 		return web.Abort(http.StatusForbidden)
 	}
 	token := tokens[0]
@@ -130,7 +132,7 @@ func (t *Tenancy) ImpersonationURL(ctx context.Context, tenantID, userID, redire
 	if path == "" {
 		return "", errors.New("tenancy: ImpersonationURL needs the Impersonation feature in Config.Features")
 	}
-	tenant, err := t.Find(ctx, tenantID)
+	tn, err := t.Find(ctx, tenantID)
 	if err != nil {
 		return "", err
 	}
@@ -139,9 +141,9 @@ func (t *Tenancy) ImpersonationURL(ctx context.Context, tenantID, userID, redire
 		return "", err
 	}
 	token := hex.EncodeToString(raw)
-	err = db.Table(impersonationTable).Insert(centralCtx(ctx), db.Values{
+	err = db.Table(impersonationTable).Insert(tenant.Central(ctx), db.Values{
 		"token":        token,
-		"tenant_id":    tenant.ID,
+		"tenant_id":    tn.ID,
 		"user_id":      userID,
 		"redirect_url": cmpOr(redirect, "/"),
 		"created_at":   time.Now().UTC(),
@@ -150,7 +152,7 @@ func (t *Tenancy) ImpersonationURL(ctx context.Context, tenantID, userID, redire
 		return "", err
 	}
 
-	return t.URL(ctx, tenant, path+"/"+token)
+	return t.URL(ctx, tn, path+"/"+token)
 }
 
 // URL returns the absolute URL of path on the tenant's primary domain: its
@@ -158,8 +160,8 @@ func (t *Tenancy) ImpersonationURL(ctx context.Context, tenantID, userID, redire
 // domain has no dot. Use it to link to a tenant from the central
 // application, a queued job, or a command. Inside a tenant's request,
 // Laravel's own urls.To and urls.Route already use the tenant's host.
-func (t *Tenancy) URL(ctx context.Context, tenant *Tenant, path string) (string, error) {
-	host, err := t.PrimaryHost(ctx, tenant)
+func (t *Tenancy) URL(ctx context.Context, tn *Tenant, path string) (string, error) {
+	host, err := t.PrimaryHost(ctx, tn)
 	if err != nil {
 		return "", err
 	}
@@ -178,16 +180,16 @@ func (t *Tenancy) URL(ctx context.Context, tenant *Tenant, path string) (string,
 
 // PrimaryHost returns the host of the tenant's primary domain, as [URL]
 // uses it.
-func (t *Tenancy) PrimaryHost(ctx context.Context, tenant *Tenant) (string, error) {
-	domains := tenant.Domains
+func (t *Tenancy) PrimaryHost(ctx context.Context, tn *Tenant) (string, error) {
+	domains := tn.Domains
 	if len(domains) == 0 {
 		var err error
-		if domains, err = t.Domains(ctx, tenant.ID); err != nil {
+		if domains, err = t.Domains(ctx, tn.ID); err != nil {
 			return "", err
 		}
 	}
 	if len(domains) == 0 {
-		return "", fmt.Errorf("tenancy: tenant %s has no domain", tenant.ID)
+		return "", fmt.Errorf("tenancy: tenant %s has no domain", tn.ID)
 	}
 	host := domains[0].Domain
 	if !strings.Contains(host, ".") {
@@ -202,8 +204,8 @@ func (t *Tenancy) PrimaryHost(ctx context.Context, tenant *Tenant) (string, erro
 // RedirectToTenant returns a redirect to path on the tenant's primary domain,
 // such as after sign-up in the central application. It's the
 // CrossDomainRedirect feature of other tenancy packages.
-func RedirectToTenant(ctx context.Context, tenant *Tenant, path string) *web.Response {
-	location, err := From(ctx).URL(ctx, tenant, path)
+func RedirectToTenant(ctx context.Context, tn *Tenant, path string) *web.Response {
+	location, err := From(ctx).URL(ctx, tn, path)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -283,11 +285,11 @@ func GlobalAsset(ctx context.Context, path string) string {
 //
 //	from := tenancy.Setting(r, "mail_from_address", cfg.Mail.From.Address)
 func Setting[T any](ctx context.Context, key string, fallback T) T {
-	tenant, ok := Current(ctx)
+	tn, ok := Current(ctx)
 	if !ok {
 		return fallback
 	}
-	raw, ok := tenant.Get(key)
+	raw, ok := tn.Get(key)
 	if !ok || raw == nil {
 		return fallback
 	}
@@ -313,12 +315,12 @@ func Setting[T any](ctx context.Context, key string, fallback T) T {
 func (t *Tenancy) CreatePending(ctx context.Context, count int) ([]*Tenant, error) {
 	created := make([]*Tenant, 0, count)
 	for range count {
-		tenant, err := t.Create(ctx, NewTenant{Data: map[string]any{DataPending: time.Now().UTC().Format(time.RFC3339)}})
+		tn, err := t.Create(ctx, NewTenant{Data: map[string]any{DataPending: time.Now().UTC().Format(time.RFC3339)}})
 		if err != nil {
 			return created, err
 		}
-		created = append(created, tenant)
-		if err := event.Dispatch(centralCtx(ctx), PendingTenantCreated{Tenant: tenant}); err != nil {
+		created = append(created, tn)
+		if err := event.Dispatch(tenant.Central(ctx), PendingTenantCreated{Tenant: tn}); err != nil {
 			return created, err
 		}
 	}
@@ -328,7 +330,7 @@ func (t *Tenancy) CreatePending(ctx context.Context, count int) ([]*Tenant, erro
 
 // Pending returns the pending tenants, oldest first.
 func (t *Tenancy) Pending(ctx context.Context) ([]Tenant, error) {
-	return tenants().WhereJSONContainsKey("data->" + DataPending).OrderBy("created_at").OrderBy("id").Get[Tenant](centralCtx(ctx))
+	return t.Repository().Pending(ctx)
 }
 
 // PullPending claims the oldest pending tenant, gives it nt's data and
@@ -339,53 +341,19 @@ func (t *Tenancy) PullPending(ctx context.Context, nt NewTenant) (*Tenant, error
 	if nt.ID != "" {
 		return nil, errors.New("tenancy: PullPending keeps the pending tenant's ID: leave NewTenant.ID empty")
 	}
-	names := make([]string, 0, len(nt.Domains))
-	for _, domain := range nt.Domains {
-		name, err := normalizeDomain(domain)
-		if err != nil {
-			return nil, err
-		}
-		names = append(names, name)
+	names, err := tenant.NormalizeDomains(nt.Domains)
+	if err != nil {
+		return nil, err
 	}
-	cctx := centralCtx(End(ctx))
-	var pulled *Tenant
-	err := db.Transaction(cctx, func(ctx context.Context) error {
-		candidates, err := tenants().WhereJSONContainsKey("data->" + DataPending).OrderBy("created_at").OrderBy("id").Limit(1).LockForUpdate().Get[Tenant](ctx)
-		if err != nil || len(candidates) == 0 {
-			return err
-		}
-		tenant := candidates[0]
-		if tenant.Data.V == nil {
-			tenant.Data.V = map[string]any{}
-		}
-		delete(tenant.Data.V, DataPending)
-		for key, value := range nt.Data {
-			tenant.Data.V[key] = value
-		}
-		now := time.Now().UTC()
-		tenant.UpdatedAt = now
-		updated, err := tenants().WhereEq("id", tenant.ID).WhereJSONContainsKey("data->"+DataPending).Update(ctx, db.Values{"data": tenant.Data, "updated_at": now})
-		if err != nil || updated == 0 {
-			return err
-		}
-		for _, name := range names {
-			domain, err := insertDomain(ctx, tenant.ID, name, now)
-			if err != nil {
-				return err
-			}
-			tenant.Domains = append(tenant.Domains, domain)
-		}
-		pulled = &tenant
-
-		return nil
-	})
+	cctx := tenant.Central(End(ctx))
+	pulled, err := t.Repository().ClaimPending(cctx, nt.Data, names)
 	if err != nil {
 		return nil, err
 	}
 	if pulled == nil {
 		return t.Create(ctx, nt)
 	}
-	t.resolved.forgetTenant(pulled.ID)
+	t.forget(pulled.ID)
 	if err := event.Dispatch(cctx, PendingTenantPulled{Tenant: pulled}); err != nil {
 		return pulled, err
 	}
@@ -411,11 +379,11 @@ func (t *Tenancy) ClearPending(ctx context.Context, olderThan time.Duration) (in
 	}
 	cutoff := time.Now().Add(-olderThan)
 	deleted := 0
-	for _, tenant := range pending {
-		if olderThan > 0 && tenant.CreatedAt.After(cutoff) {
+	for _, tn := range pending {
+		if olderThan > 0 && tn.CreatedAt.After(cutoff) {
 			continue
 		}
-		if err := t.Delete(ctx, tenant.ID); err != nil {
+		if err := t.Delete(ctx, tn.ID); err != nil {
 			return deleted, err
 		}
 		deleted++

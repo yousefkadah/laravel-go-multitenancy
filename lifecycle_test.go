@@ -34,7 +34,7 @@ func (*addNote) Run(ctx context.Context, c *console.Console) error {
 
 func listen[E any](r *recorder) laravel.Listener {
 	return laravel.Listen(func(ctx context.Context, e E) error {
-		r.add(strings.TrimPrefix(fmt.Sprintf("%T", e), "tenancy."))
+		r.add(strings.TrimPrefix(fmt.Sprintf("%T", e), "events."))
 		return nil
 	})
 }

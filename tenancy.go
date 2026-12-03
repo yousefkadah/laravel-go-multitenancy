@@ -34,6 +34,8 @@ import (
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
+
+	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
 // Tenancy is the package. Install it with [Install] or list [New] in
@@ -47,6 +49,7 @@ type Tenancy struct {
 	appCfg   *config.Config
 	app      *laravel.App
 	conns    *connections
+	repo     tenant.Repository
 	managers map[string]DatabaseManager
 	boots    []Bootstrapper
 	resolved *resolverCache
@@ -115,10 +118,6 @@ func (t *Tenancy) attach(app *laravel.App) {
 // From returns the Tenancy that ctx's application installed. It panics if
 // the application didn't install the package.
 func From(ctx context.Context) *Tenancy {
-	if st := stateOf(ctx); st != nil && st.t != nil {
-		return st.t
-	}
-
 	return laravel.ServicesOf[*Tenancy](ctx)
 }
 
@@ -179,6 +178,12 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 	if cfg.Identification == nil {
 		cfg.Identification = InitializeTenancyByDomainOrSubdomain{}
 	}
+	if cfg.Repository == nil {
+		cfg.Repository = tenant.DatabaseRepository{}
+	}
+	if cfg.IDGenerator == nil {
+		cfg.IDGenerator = tenant.UUIDv7{}
+	}
 	if cfg.OnFail == nil {
 		cfg.OnFail = func(r *web.Request, err error) *web.Response { return web.Fail(err) }
 	}
@@ -220,6 +225,7 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 	}
 	t.cfg = cfg
 	t.appCfg = appCfg
+	t.repo = cfg.Repository
 	t.managers = managers
 	t.conns = newConnections(cfg.MaxTenantConnections)
 	t.resolved = newResolverCache()

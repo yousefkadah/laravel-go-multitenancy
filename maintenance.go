@@ -9,6 +9,8 @@ import (
 
 	"go.laravel.com/event"
 	"go.laravel.com/web"
+
+	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
 // Maintenance is a tenant's maintenance mode, stored in its data under
@@ -28,14 +30,14 @@ type Maintenance struct {
 }
 
 // MaintenanceOf returns the tenant's maintenance mode, if it's on.
-func MaintenanceOf(tenant *Tenant) (Maintenance, bool) {
-	if _, ok := tenant.Get(DataMaintenance); !ok {
+func MaintenanceOf(tn *Tenant) (Maintenance, bool) {
+	if _, ok := tn.Get(DataMaintenance); !ok {
 		return Maintenance{}, false
 	}
 	var data struct {
 		Maintenance *Maintenance `json:"tenancy_maintenance_mode"`
 	}
-	if err := tenant.Decode(&data); err != nil || data.Maintenance == nil {
+	if err := tn.Decode(&data); err != nil || data.Maintenance == nil {
 		return Maintenance{}, false
 	}
 
@@ -43,34 +45,34 @@ func MaintenanceOf(tenant *Tenant) (Maintenance, bool) {
 }
 
 // Down puts the tenant in maintenance mode: its routes answer 503.
-func (t *Tenancy) Down(ctx context.Context, tenant *Tenant, mode Maintenance) error {
+func (t *Tenancy) Down(ctx context.Context, tn *Tenant, mode Maintenance) error {
 	if mode.Since.IsZero() {
 		mode.Since = time.Now().UTC()
 	}
-	tenant.Set(DataMaintenance, mode)
-	if err := t.Update(ctx, tenant); err != nil {
+	tn.Set(DataMaintenance, mode)
+	if err := t.Update(ctx, tn); err != nil {
 		return err
 	}
 
-	return event.Dispatch(centralCtx(ctx), TenantMaintenanceModeEnabled{Tenant: tenant})
+	return event.Dispatch(tenant.Central(ctx), TenantMaintenanceModeEnabled{Tenant: tn})
 }
 
 // Up takes the tenant out of maintenance mode.
-func (t *Tenancy) Up(ctx context.Context, tenant *Tenant) error {
-	if tenant.Data.V != nil {
-		delete(tenant.Data.V, DataMaintenance)
+func (t *Tenancy) Up(ctx context.Context, tn *Tenant) error {
+	if tn.Data.V != nil {
+		delete(tn.Data.V, DataMaintenance)
 	}
-	if err := t.Update(ctx, tenant); err != nil {
+	if err := t.Update(ctx, tn); err != nil {
 		return err
 	}
 
-	return event.Dispatch(centralCtx(ctx), TenantMaintenanceModeDisabled{Tenant: tenant})
+	return event.Dispatch(tenant.Central(ctx), TenantMaintenanceModeDisabled{Tenant: tn})
 }
 
 // maintenanceResponse returns the 503 response for a tenant in maintenance
 // mode, or nil to let the request through.
-func maintenanceResponse(r *web.Request, tenant *Tenant) *web.Response {
-	mode, ok := MaintenanceOf(tenant)
+func maintenanceResponse(r *web.Request, tn *Tenant) *web.Response {
+	mode, ok := MaintenanceOf(tn)
 	if !ok {
 		return nil
 	}

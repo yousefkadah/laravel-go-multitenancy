@@ -10,6 +10,8 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
+
+	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
 // Config is the package's settings. [New] reads every field that has an
@@ -138,6 +140,14 @@ type Config struct {
 	// ConnectionsPerTenant limits each tenant pool's open connections.
 	// Defaults to 5.
 	ConnectionsPerTenant int
+
+	// Repository loads and saves tenants and domains. Defaults to
+	// tenant.DatabaseRepository, the central tenants and domains tables.
+	// Wrap it with tenant.Cached to cache lookups, or use your own.
+	Repository tenant.Repository
+	// IDGenerator generates the IDs of tenants created without one.
+	// Defaults to tenant.UUIDv7.
+	IDGenerator tenant.IDGenerator
 
 	// Features turns on optional features, such as impersonation and tenant
 	// assets. See [Feature].

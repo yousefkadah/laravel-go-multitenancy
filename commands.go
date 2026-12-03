@@ -65,7 +65,7 @@ func (s *selection) register(flags *flag.FlagSet) {
 
 // each runs fn for every selected tenant and prints each result. Without
 // --skip-failing it starts no more tenants after one fails.
-func (s *selection) each(ctx context.Context, t *Tenancy, c *console.Console, fn func(ctx context.Context, tenant *Tenant) (string, error)) error {
+func (s *selection) each(ctx context.Context, t *Tenancy, c *console.Console, fn func(ctx context.Context, tn *Tenant) (string, error)) error {
 	selected, err := t.Select(ctx, ids(s.tenants))
 	if err != nil {
 		return err
@@ -83,7 +83,7 @@ func (s *selection) each(ctx context.Context, t *Tenancy, c *console.Console, fn
 	)
 	slots := make(chan struct{}, max(s.parallel, 1))
 	for i := range selected {
-		tenant := &selected[i]
+		tn := &selected[i]
 		if stopped.Load() || ctx.Err() != nil {
 			break
 		}
@@ -94,18 +94,18 @@ func (s *selection) each(ctx context.Context, t *Tenancy, c *console.Console, fn
 		}
 		running.Go(func() {
 			defer func() { <-slots }()
-			message, err := fn(End(ctx), tenant)
+			message, err := fn(End(ctx), tn)
 			printing.Lock()
 			defer printing.Unlock()
 			if err != nil {
-				failed = append(failed, tenant.ID)
-				c.Errorf("%s: %v", tenant.ID, err)
+				failed = append(failed, tn.ID)
+				c.Errorf("%s: %v", tn.ID, err)
 				if !s.skipFailing {
 					stopped.Store(true)
 				}
 				return
 			}
-			c.Successf("%s: %s", tenant.ID, message)
+			c.Successf("%s: %s", tn.ID, message)
 		})
 	}
 	running.Wait()
@@ -190,8 +190,8 @@ func (cmd *listCommand) Run(ctx context.Context, c *console.Console) error {
 	}
 	rows := make([][]string, 0, len(found))
 	for i := range found {
-		tenant := &found[i]
-		domains, err := cmd.t.Domains(ctx, tenant.ID)
+		tn := &found[i]
+		domains, err := cmd.t.Domains(ctx, tn.ID)
 		if err != nil {
 			return err
 		}
@@ -200,12 +200,12 @@ func (cmd *listCommand) Run(ctx context.Context, c *console.Console) error {
 			names[j] = d.Domain
 		}
 		status := "active"
-		if _, down := MaintenanceOf(tenant); down {
+		if _, down := MaintenanceOf(tn); down {
 			status = "maintenance"
-		} else if tenant.Pending() {
+		} else if tn.Pending() {
 			status = "pending"
 		}
-		rows = append(rows, []string{tenant.ID, strings.Join(names, ", "), status, tenant.CreatedAt.Format(time.DateTime)})
+		rows = append(rows, []string{tn.ID, strings.Join(names, ", "), status, tn.CreatedAt.Format(time.DateTime)})
 	}
 	c.Table([]string{"ID", "Domains", "Status", "Created"}, rows)
 
@@ -246,11 +246,11 @@ func (cmd *createCommand) Run(ctx context.Context, c *console.Console) error {
 			return console.Usagef("--data isn't a JSON object: %v", err)
 		}
 	}
-	tenant, err := cmd.t.Create(ctx, nt)
+	tn, err := cmd.t.Create(ctx, nt)
 	if err != nil {
 		return err
 	}
-	c.Successf("Created tenant %s.", tenant.ID)
+	c.Successf("Created tenant %s.", tn.ID)
 
 	return nil
 }
@@ -323,19 +323,19 @@ func (cmd *migrateCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (cmd *migrateCommand) Run(ctx context.Context, c *console.Console) error {
-	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tenant *Tenant) (string, error) {
+	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tn *Tenant) (string, error) {
 		if !cmd.fresh {
-			if err := cmd.t.ensureDatabase(ctx, tenant); err != nil {
+			if err := cmd.t.ensureDatabase(ctx, tn); err != nil {
 				return "", err
 			}
 		}
-		ran, err := cmd.t.Migrate(ctx, tenant, cmd.fresh)
+		ran, err := cmd.t.Migrate(ctx, tn, cmd.fresh)
 		if err != nil {
 			return "", err
 		}
 		message := fmt.Sprintf("ran %d %s", ran, plural(ran, "migration"))
 		if cmd.seed {
-			if err := cmd.t.Seed(ctx, tenant); err != nil {
+			if err := cmd.t.Seed(ctx, tn); err != nil {
 				return "", err
 			}
 			message += " and seeded"
@@ -347,15 +347,15 @@ func (cmd *migrateCommand) Run(ctx context.Context, c *console.Console) error {
 
 // ensureDatabase creates the tenant's database when it's missing, so
 // tenants:migrate works for tenants created with TENANCY_CREATE_DATABASE off.
-func (t *Tenancy) ensureDatabase(ctx context.Context, tenant *Tenant) error {
-	if !t.managesDatabase(tenant) {
+func (t *Tenancy) ensureDatabase(ctx context.Context, tn *Tenant) error {
+	if !tn.ManagesDatabase() {
 		return nil
 	}
-	if exists, err := t.DatabaseExists(ctx, tenant); err != nil || exists {
+	if exists, err := t.DatabaseExists(ctx, tn); err != nil || exists {
 		return err
 	}
 
-	return t.CreateDatabase(ctx, tenant)
+	return t.CreateDatabase(ctx, tn)
 }
 
 // rollbackCommand is tenants:rollback.
@@ -376,8 +376,8 @@ func (cmd *rollbackCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (cmd *rollbackCommand) Run(ctx context.Context, c *console.Console) error {
-	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tenant *Tenant) (string, error) {
-		undone, err := cmd.t.Rollback(ctx, tenant, cmd.steps)
+	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tn *Tenant) (string, error) {
+		undone, err := cmd.t.Rollback(ctx, tn, cmd.steps)
 		if err != nil {
 			return "", err
 		}
@@ -402,8 +402,8 @@ func (cmd *seedCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (cmd *seedCommand) Run(ctx context.Context, c *console.Console) error {
-	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tenant *Tenant) (string, error) {
-		if err := cmd.t.Seed(ctx, tenant, ids(cmd.classes)...); err != nil {
+	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tn *Tenant) (string, error) {
+		if err := cmd.t.Seed(ctx, tn, ids(cmd.classes)...); err != nil {
 			return "", err
 		}
 
@@ -441,9 +441,9 @@ func (cmd *runCommand) Run(ctx context.Context, c *console.Console) error {
 	}
 	args := slices.Clone(c.Args)
 
-	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tenant *Tenant) (string, error) {
-		c.Infof("Running %s for tenant %s.", args[0], tenant.ID)
-		tctx, err := cmd.t.Initialize(ctx, tenant)
+	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tn *Tenant) (string, error) {
+		c.Infof("Running %s for tenant %s.", args[0], tn.ID)
+		tctx, err := cmd.t.Initialize(ctx, tn)
 		if err != nil {
 			return "", err
 		}
@@ -480,8 +480,8 @@ func (cmd *downCommand) Flags(flags *flag.FlagSet) {
 func (cmd *downCommand) Run(ctx context.Context, c *console.Console) error {
 	mode := Maintenance{Message: cmd.message, Retry: cmd.retry, Secret: cmd.secret, Allowed: ids(cmd.allow)}
 
-	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tenant *Tenant) (string, error) {
-		return "in maintenance mode", cmd.t.Down(ctx, tenant, mode)
+	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tn *Tenant) (string, error) {
+		return "in maintenance mode", cmd.t.Down(ctx, tn, mode)
 	})
 }
 
@@ -497,8 +497,8 @@ func (*upCommand) Description() string { return "Take tenants out of maintenance
 func (cmd *upCommand) Flags(flags *flag.FlagSet) { cmd.register(flags) }
 
 func (cmd *upCommand) Run(ctx context.Context, c *console.Console) error {
-	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tenant *Tenant) (string, error) {
-		return "live", cmd.t.Up(ctx, tenant)
+	return cmd.each(ctx, cmd.t, c, func(ctx context.Context, tn *Tenant) (string, error) {
+		return "live", cmd.t.Up(ctx, tn)
 	})
 }
 
@@ -630,13 +630,13 @@ func (cmd *domainsCommand) Run(ctx context.Context, c *console.Console) error {
 		return err
 	}
 	var rows [][]string
-	for _, tenant := range selected {
-		domains, err := cmd.t.Domains(ctx, tenant.ID)
+	for _, tn := range selected {
+		domains, err := cmd.t.Domains(ctx, tn.ID)
 		if err != nil {
 			return err
 		}
 		for _, d := range domains {
-			rows = append(rows, []string{d.Domain, tenant.ID})
+			rows = append(rows, []string{d.Domain, tn.ID})
 		}
 	}
 	if len(rows) == 0 {
