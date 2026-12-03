@@ -1,4 +1,4 @@
-package tenancy
+package identification
 
 import (
 	"net/http"
@@ -10,7 +10,7 @@ import (
 )
 
 // TrustHosts replaces Laravel's TrustHosts middleware when
-// Config.TrustTenantDomains is on (the default). Besides the hosts Laravel
+// tenancy.Config.TrustTenantDomains is on (the default). Besides the hosts Laravel
 // trusts (APP_URL's host and its subdomains, or Hosts when set), it trusts
 // the central domains, their subdomains, and every domain in the domains
 // table, so a tenant's custom domain works in production as soon as it's
@@ -22,6 +22,7 @@ type TrustHosts struct {
 	Hosts []string
 }
 
+// Handle refuses untrusted hosts outside local and testing.
 func (m TrustHosts) Handle(r *web.Request, next web.Next) *web.Response {
 	cfg := config.From(r)
 	if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
@@ -31,13 +32,13 @@ func (m TrustHosts) Handle(r *web.Request, next web.Next) *web.Response {
 	if m.trustsStatically(host, cfg.App.URL) {
 		return next(r)
 	}
-	t := From(r)
-	for _, central := range t.Config().CentralDomains {
+	s := From(r)
+	for _, central := range s.CentralDomains {
 		if host == central || strings.HasSuffix(host, "."+central) {
 			return next(r)
 		}
 	}
-	if _, err := t.ResolveDomainOrSubdomain(r, host); err == nil {
+	if _, err := s.ResolveHost(r, host); err == nil {
 		return next(r)
 	}
 

@@ -23,20 +23,16 @@ package tenancy
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"sync"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
-	"go.laravel.com/middleware"
-	"go.laravel.com/routing"
-	"go.laravel.com/web"
 
 	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
+	"github.com/yousefkadah/laravel-go-multitenancy/identification"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -53,7 +49,7 @@ type Tenancy struct {
 	dbs      *database.Databases
 	repo     tenant.Repository
 	boots    []bootstrapper.Bootstrapper
-	resolved *resolverCache
+	ident    *identification.Service
 	features []Feature
 
 	impersonationPath string
@@ -130,165 +126,6 @@ func (t *Tenancy) Config() Config {
 	return t.cfg
 }
 
-// Register installs the package in an application.
-func (t *Tenancy) Register(app *laravel.Registrar) error {
-	cfg, err := readConfig(app.Env())
-	if err != nil {
-		return err
-	}
-	for _, change := range t.configure {
-		change(&cfg)
-	}
-	if err := t.setUp(cfg, app.Config()); err != nil {
-		return err
-	}
-	cfg = t.Config()
-
-	app.Services(t)
-	app.Migrations(CentralMigrations...)
-	app.Commands(t.commands()...)
-	app.Jobs(SetUpTenantDatabase{}, DeleteTenantDatabase{})
-	app.ViewFuncs(viewFuncs)
-
-	if cfg.enabled(bootstrapper.Cache) {
-		installCache(app)
-	}
-	app.Middleware(func(m *laravel.Middleware) {
-		if cfg.TrustTenantDomains {
-			for i, mw := range m.Global {
-				if trust, ok := mw.(middleware.TrustHosts); ok {
-					m.Global[i] = TrustHosts{Hosts: trust.Hosts}
-				}
-			}
-		}
-		if cfg.EarlyIdentification {
-			m.Global.Append(earlyIdentification{})
-		}
-	})
-	t.registerRoutes(app, cfg)
-
-	var errs []error
-	for _, feature := range cfg.Features {
-		if err := feature.Register(t, app); err != nil {
-			errs = append(errs, fmt.Errorf("the feature %T: %w", feature, err))
-		}
-	}
-
-	return errors.Join(errs...)
-}
-
-// setUp validates cfg and resets the package's state for a new application.
-func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
-	if cfg.Identification == nil {
-		cfg.Identification = InitializeTenancyByDomainOrSubdomain{}
-	}
-	if cfg.Repository == nil {
-		cfg.Repository = tenant.DatabaseRepository{}
-	}
-	if cfg.IDGenerator == nil {
-		cfg.IDGenerator = tenant.UUIDv7{}
-	}
-	if cfg.OnFail == nil {
-		cfg.OnFail = func(r *web.Request, err error) *web.Response { return web.Fail(err) }
-	}
-	if cfg.MaxTenantConnections < 1 {
-		cfg.MaxTenantConnections = 100
-	}
-	if cfg.ConnectionsPerTenant < 1 {
-		cfg.ConnectionsPerTenant = 5
-	}
-	if !cfg.Database.PostgresMode.Valid() {
-		return fmt.Errorf("Config.Database.PostgresMode is %q: use database.PostgresDatabase or database.PostgresSchema", cfg.Database.PostgresMode)
-	}
-
-	if cfg.enabled(bootstrapper.Database) && len(cfg.Drivers) == 0 {
-		return errors.New("tenant databases need database drivers: install the package with tenancy.Install(options), which uses Options.Drivers, or set Config.Drivers")
-	}
-
-	dbs := database.New(database.Options{
-		Prefix:               cfg.Database.Prefix,
-		Suffix:               cfg.Database.Suffix,
-		SuffixSet:            cfg.Database.suffixSet,
-		TemplateConnection:   cfg.Database.TemplateConnection,
-		Managers:             database.DefaultManagers(cfg.Database.PostgresMode).With(cfg.Database.Managers),
-		Drivers:              cfg.Drivers,
-		ConnectionsPerTenant: cfg.ConnectionsPerTenant,
-		MaxPools:             cfg.MaxTenantConnections,
-		App:                  appCfg,
-	})
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.dbs != nil {
-		t.dbs.Close()
-	}
-	t.cfg = cfg
-	t.appCfg = appCfg
-	t.repo = cfg.Repository
-	t.dbs = dbs
-	t.resolved = newResolverCache()
-	t.boots = t.selectBootstrappers(cfg)
-	t.features = cfg.Features
-
-	return nil
-}
-
-// registerRoutes registers the application's tenant and central routes.
-func (t *Tenancy) registerRoutes(app *laravel.Registrar, cfg Config) {
-	if cfg.TenantRoutes != nil {
-		app.Web(func(route *routing.Router, appCfg *config.Config) {
-			cfg.TenantRoutes(tenantRouter(route, cfg).Middleware(ScopeSessions{}), appCfg)
-		})
-	}
-	if cfg.TenantAPIRoutes != nil {
-		app.API(func(route *routing.Router, appCfg *config.Config) {
-			cfg.TenantAPIRoutes(tenantRouter(route, cfg), appCfg)
-		})
-	}
-	if cfg.CentralRoutes != nil && len(cfg.CentralDomains) > 0 {
-		app.Web(func(route *routing.Router, appCfg *config.Config) {
-			cfg.CentralRoutes(route.Domain(cfg.CentralDomains[0]).Middleware(CentralDomainsOnly{}), appCfg)
-		})
-	}
-}
-
-// tenantRouter returns route with cfg's identification attached. Host-based
-// identification also refuses central domains; path identification puts
-// the tenant parameter in front of every path.
-func tenantRouter(route *routing.Router, cfg Config) *routing.Router {
-	switch cfg.Identification.(type) {
-	case InitializeTenancyByPath, *InitializeTenancyByPath:
-		return route.Prefix("/{" + cfg.PathParameter + "}").Middleware(cfg.Identification)
-	case InitializeTenancyByRequestData, *InitializeTenancyByRequestData:
-		return route.Middleware(cfg.Identification)
-	default:
-		return route.Middleware(cfg.Identification, PreventAccessFromCentralDomains{})
-	}
-}
-
-// Routes returns a router whose routes identify their tenant with the
-// identification middleware given (InitializeTenancyByDomainOrSubdomain when
-// none is) and refuse central domains, for applications that register tenant
-// routes in their own route files instead of Config.TenantRoutes:
-//
-//	func Web(route *routing.Router, cfg *config.Config) {
-//		tenant := tenancy.Routes(route)
-//		tenant.Get("/dashboard", dashboard.Show)
-//	}
-func Routes(route *routing.Router, identification ...web.Middleware) *routing.Router {
-	if len(identification) == 0 {
-		identification = []web.Middleware{InitializeTenancyByDomainOrSubdomain{}}
-	}
-
-	return route.Middleware(append(identification, PreventAccessFromCentralDomains{})...)
-}
-
-// CentralRoutes returns a router whose routes answer only on central
-// domains.
-func CentralRoutes(route *routing.Router) *routing.Router {
-	return route.Middleware(CentralDomainsOnly{})
-}
-
 // application returns the application that Install attached, if any.
 func (t *Tenancy) application() (*laravel.App, bool) {
 	t.mu.RLock()
@@ -324,4 +161,12 @@ func (t *Tenancy) Close() {
 	if dbs := t.Databases(); dbs != nil {
 		dbs.Close()
 	}
+}
+
+// identification returns the identification service.
+func (t *Tenancy) identification() *identification.Service {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	return t.ident
 }

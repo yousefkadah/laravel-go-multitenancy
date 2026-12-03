@@ -1,4 +1,4 @@
-package tenancy_test
+package identification_test
 
 import (
 	"testing"
@@ -39,7 +39,7 @@ func TestCentralRoutesAnswerOnlyOnTheCentralDomain(t *testing.T) {
 
 func TestPathIdentificationPrefixesTenantRoutes(t *testing.T) {
 	a := testapp.New(t, testapp.Setup{Configure: func(cfg *tenancy.Config) {
-		cfg.Identification = tenancy.InitializeTenancyByPath{}
+		cfg.Identification = tenancy.ByPath
 		cfg.CentralRoutes = nil
 	}})
 	a.Create("acme")
@@ -53,7 +53,7 @@ func TestPathIdentificationPrefixesTenantRoutes(t *testing.T) {
 
 func TestRequestDataIdentificationReadsTheHeaderThenTheQuery(t *testing.T) {
 	a := testapp.New(t, testapp.Setup{Configure: func(cfg *tenancy.Config) {
-		cfg.Identification = tenancy.InitializeTenancyByRequestData{}
+		cfg.Identification = tenancy.ByRequestData
 		cfg.TenantRoutes = nil
 		cfg.CentralRoutes = nil
 		cfg.TenantAPIRoutes = func(route *routing.Router, _ *config.Config) {
@@ -160,19 +160,4 @@ func TestTrustHostsTrustsTenantDomainsInProduction(t *testing.T) {
 	a.Get("http://acme.test/").AssertOK()
 	a.Get("http://central.test/").AssertOK()
 	a.Get("http://evil.test/").AssertBadRequest()
-}
-
-func TestMaintenanceModeAnswers503(t *testing.T) {
-	a := testapp.New(t, testapp.Setup{})
-	a.Create("acme", "acme.test")
-	a.Create("globex", "globex.test")
-
-	a.Command(`tenants:down --tenants=acme --message="Back soon" --retry=60 --secret=letmein`).AssertSuccessful()
-	a.Get("http://acme.test/").AssertServiceUnavailable().AssertSee("Back soon").AssertHeader("Retry-After", "60")
-	a.WithHeader("X-Tenancy-Bypass", "letmein").Get("http://acme.test/").AssertOK()
-	a.Get("http://globex.test/").AssertOK()
-	a.Command("tenants:list").AssertSuccessful().AssertOutputContains("maintenance")
-
-	a.Command("tenants:up --tenants=acme").AssertSuccessful()
-	a.Get("http://acme.test/").AssertOK()
 }

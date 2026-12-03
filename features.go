@@ -22,6 +22,7 @@ import (
 	"go.laravel.com/urls"
 	"go.laravel.com/web"
 
+	"github.com/yousefkadah/laravel-go-multitenancy/identification"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -67,9 +68,9 @@ func (f Impersonation) Register(t *Tenancy, app *laravel.Registrar) error {
 	}
 	f.Path = strings.TrimRight(cmpOr(f.Path, "/tenancy/impersonate"), "/")
 	app.Migrations(ImpersonationMigration)
-	identification := t.Config().Identification
+	identify := identification.Middleware(t.Config().Identification)
 	app.Web(func(route *routing.Router, _ *config.Config) {
-		route.Middleware(identification, PreventAccessFromCentralDomains{}).
+		route.Middleware(identify, PreventAccessFromCentralDomains{}).
 			Get(f.Path+"/{token}", f.handle).Name("tenancy.impersonate")
 	})
 	t.mu.Lock()
@@ -226,9 +227,9 @@ type TenantAssets struct {
 // Register registers the assets route and the tenantAsset view function.
 func (f TenantAssets) Register(t *Tenancy, app *laravel.Registrar) error {
 	f.Path = strings.TrimRight(cmpOr(f.Path, "/tenancy/assets"), "/")
-	identification := t.Config().Identification
+	identify := identification.Middleware(t.Config().Identification)
 	app.Web(func(route *routing.Router, _ *config.Config) {
-		route.Middleware(identification, PreventAccessFromCentralDomains{}).
+		route.Middleware(identify, PreventAccessFromCentralDomains{}).
 			Get(f.Path+"/{path...}", f.handle).Name("tenancy.asset")
 	})
 	app.ViewFuncs(func(ctx context.Context) template.FuncMap {

@@ -11,10 +11,10 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/routing"
-	"go.laravel.com/web"
 
 	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
+	"github.com/yousefkadah/laravel-go-multitenancy/identification"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -119,10 +119,13 @@ type Config struct {
 	// TenantRoutes (such as /) reaches the central route on the central host
 	// and the tenant route everywhere else.
 	CentralRoutes func(route *routing.Router, cfg *config.Config)
-	// Identification is the middleware that identifies tenants for
-	// TenantRoutes and TenantAPIRoutes. Defaults to
-	// InitializeTenancyByDomainOrSubdomain.
-	Identification web.Middleware
+	// Identification is the strategy that identifies the tenants of
+	// TenantRoutes, TenantAPIRoutes, and EarlyIdentification, such as
+	// tenancy.ByPath. Defaults to tenancy.ByDomainOrSubdomain.
+	Identification identification.Strategy
+	// Resolvers adds or replaces resolvers by strategy, such as a resolver
+	// of your own for an "api_key" strategy. See [identification.Resolver].
+	Resolvers map[identification.Strategy]identification.Resolver
 	// EarlyIdentification identifies the tenant in the global middleware
 	// stack, before sessions start, so the session, CSRF token, and every
 	// route run in the tenant. Unknown hosts that aren't central domains get
@@ -133,9 +136,9 @@ type Config struct {
 	// domains work in production without listing them. Defaults to true.
 	TrustTenantDomains bool
 
-	// OnFail renders the response for a request whose tenant couldn't be
-	// identified. Defaults to a 404.
-	OnFail func(r *web.Request, err error) *web.Response
+	// NotFound renders the response for a request whose tenant couldn't be
+	// identified. Defaults to a 404 (identification.Fail).
+	NotFound identification.TenantNotFoundHandler
 
 	// Drivers are the database drivers tenant connections may use, such as
 	// postgres.Driver. Install fills them from Options.Drivers.
@@ -244,16 +247,4 @@ func list(value string) []string {
 // enabled reports whether the built-in bootstrapper of kind is on.
 func (c Config) enabled(kind bootstrapper.Kind) bool {
 	return slices.Contains(c.Bootstrappers, kind) || slices.Contains(bootstrapper.AlwaysOn, kind)
-}
-
-// isCentral reports whether host is one of the central domains.
-func (c Config) isCentral(host string) bool {
-	host = strings.ToLower(host)
-	for _, d := range c.CentralDomains {
-		if d == host {
-			return true
-		}
-	}
-
-	return false
 }

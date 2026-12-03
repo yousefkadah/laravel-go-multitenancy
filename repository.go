@@ -45,7 +45,7 @@ func (t *Tenancy) Repository() tenant.Repository {
 // forget forgets every cached lookup of the tenant with id, after it or its
 // domains changed.
 func (t *Tenancy) forget(id string) {
-	t.resolved.forgetTenant(id)
+	t.identification().Forget(id)
 	if forgetter, ok := t.Repository().(tenant.Forgetter); ok {
 		forgetter.Forget(id)
 	}
