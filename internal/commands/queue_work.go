@@ -1,4 +1,4 @@
-package tenancy
+package commands
 
 import (
 	"context"
@@ -13,6 +13,9 @@ import (
 	"go.laravel.com/cache"
 	"go.laravel.com/console"
 	"go.laravel.com/queue"
+
+	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
+	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
 // queueWorkCommand is tenants:queue-work, a queue worker that runs every
@@ -23,7 +26,7 @@ import (
 // notifications, and listeners, and the models the job holds, comes from
 // the tenant's database.
 type queueWorkCommand struct {
-	t *Tenancy
+	t Tenancy
 
 	queues        string
 	concurrency   int
@@ -61,7 +64,7 @@ func (w *queueWorkCommand) Run(ctx context.Context, c *console.Console) error {
 	if w.concurrency < 1 {
 		return console.Usagef("--concurrency must be at least 1")
 	}
-	ctx = End(ctx)
+	ctx = w.t.End(ctx)
 	q := queue.From(ctx)
 	connection := q.DefaultConnection()
 	if len(c.Args) > 0 {
@@ -154,8 +157,8 @@ loop:
 // process runs one job in its tenant.
 func (w *queueWorkCommand) process(ctx context.Context, worker *queue.Worker, job queue.Reserved, c *console.Console, printing *sync.Mutex, slots chan struct{}) {
 	defer func() { <-slots }()
-	tctx, err := w.t.jobContext(ctx, job.Payload())
-	if notFound, missing := errors.AsType[*NotFoundError](err); missing {
+	tctx, err := jobContext(ctx, w.t, job.Payload())
+	if notFound, missing := errors.AsType[*tenant.NotFoundError](err); missing {
 		_, _ = job.Delete(ctx)
 		printing.Lock()
 		c.Warnf("Deleted a job of tenant %s, which doesn't exist anymore.", notFound.Value)
@@ -180,7 +183,7 @@ func (w *queueWorkCommand) process(ctx context.Context, worker *queue.Worker, jo
 		return
 	}
 	line := strings.TrimPrefix(processed.Name, "app/")
-	if id := ID(tctx); id != "" {
+	if id := tenant.ID(tctx); id != "" {
 		line += " [" + id + "]"
 	}
 	if processed.Outcome != queue.Succeeded {
@@ -202,15 +205,15 @@ func (w *queueWorkCommand) process(ctx context.Context, worker *queue.Worker, jo
 
 // jobContext returns ctx in the tenant whose ID a job's payload carries, or
 // ctx itself for a central job.
-func (t *Tenancy) jobContext(ctx context.Context, payload []byte) (context.Context, error) {
-	id := TenantOfPayload(payload)
+func jobContext(ctx context.Context, t Tenancy, payload []byte) (context.Context, error) {
+	id := bootstrapper.TenantOfPayload(payload)
 	if id == "" {
 		return ctx, nil
 	}
-	tenant, err := t.Find(ctx, id)
+	tn, err := t.Find(ctx, id)
 	if err != nil {
 		return ctx, err
 	}
 
-	return t.Initialize(ctx, tenant)
+	return t.Initialize(ctx, tn)
 }

@@ -2,7 +2,6 @@ package tenancy
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -209,7 +208,3 @@ func (t *Tenancy) RemoveDomain(ctx context.Context, domain string) error {
 
 	return event.Dispatch(tenant.Central(ctx), DomainDeleted{Tenant: tn, Domain: removed})
 }
-
-// errNoApp is returned by features that need the application that Install
-// attaches.
-var errNoApp = errors.New("tenancy: this needs the application: install the package with tenancy.Install(options) instead of listing tenancy.New in Packages")

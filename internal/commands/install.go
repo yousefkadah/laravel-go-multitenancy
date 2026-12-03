@@ -1,13 +1,54 @@
-package tenancy
+package commands
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.laravel.com/console"
 )
+
+// installCommand is tenancy:install.
+type installCommand struct{}
+
+func (*installCommand) Name() string { return "tenancy:install" }
+func (*installCommand) Description() string {
+	return "Create the tenant routes and tenant migrations files, and show how to finish installing"
+}
+
+func (cmd *installCommand) Run(ctx context.Context, c *console.Console) error {
+	module := modulePath()
+	files := []struct{ path, body string }{
+		{"routes/tenant.go", tenantRoutesFile(module)},
+		{"database/migrations/tenant/migrations.go", tenantMigrationsFile},
+	}
+	for _, file := range files {
+		created, err := writeIfMissing(file.path, file.body)
+		switch {
+		case err != nil:
+			return err
+		case created:
+			c.Successf("Created %s.", file.path)
+		default:
+			c.Infof("%s already exists.", file.path)
+		}
+	}
+	added, err := appendEnv(".env.example")
+	if err != nil {
+		return err
+	}
+	if added {
+		c.Success("Added the TENANCY_* settings to .env.example.")
+	}
+	c.NewLine()
+	c.Note("Finish installing in bootstrap/app.go", installInstructions(module))
+
+	return nil
+}
 
 // modulePath returns the module path in ./go.mod, or "app".
 func modulePath() string {

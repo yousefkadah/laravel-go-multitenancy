@@ -2,7 +2,6 @@ package tenancy_test
 
 import (
 	"context"
-	"net/url"
 	"slices"
 	"testing"
 
@@ -40,26 +39,5 @@ func TestRunForEachAndEndRestoreTheCentralDatabase(t *testing.T) {
 	}
 	if exists, _ := schema.HasTable(ended, "notes"); exists {
 		t.Fatal("End didn't restore the central database")
-	}
-}
-
-func TestTenantsQueueWorkRunsEachJobInItsTenant(t *testing.T) {
-	a := testapp.New(t, testapp.Setup{Env: map[string]string{"QUEUE_CONNECTION": "database"}})
-	acme := a.Create("acme", "acme.test")
-	globex := a.Create("globex", "globex.test")
-
-	a.Post("http://acme.test/notes/queued", url.Values{"body": {"for acme"}}).AssertOK()
-	a.Post("http://globex.test/notes/queued", url.Values{"body": {"for globex"}}).AssertOK()
-	if got := testapp.Notes(t, a.In(acme)); len(got) != 0 {
-		t.Fatalf("the job ran before a worker took it: %v", got)
-	}
-
-	a.Command("tenants:queue-work --stop-when-empty").AssertSuccessful()
-
-	if got := testapp.Notes(t, a.In(acme)); !slices.Equal(got, []string{"for acme"}) {
-		t.Fatalf("acme's notes are %v", got)
-	}
-	if got := testapp.Notes(t, a.In(globex)); !slices.Equal(got, []string{"for globex"}) {
-		t.Fatalf("globex's notes are %v", got)
 	}
 }

@@ -1,4 +1,4 @@
-package tenancy_test
+package commands_test
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/schema"
 
 	"github.com/yousefkadah/laravel-go-multitenancy/internal/testapp"
+	"net/url"
 )
 
 // addNote is an ordinary application command that knows nothing about
@@ -108,4 +109,25 @@ func TestInstallCreatesTheTenantFiles(t *testing.T) {
 		t.Fatal(".env.example has no TENANCY_* settings")
 	}
 	a.Command("tenancy:install").AssertSuccessful().AssertErrorOutputContains("already exists")
+}
+
+func TestTenantsQueueWorkRunsEachJobInItsTenant(t *testing.T) {
+	a := testapp.New(t, testapp.Setup{Env: map[string]string{"QUEUE_CONNECTION": "database"}})
+	acme := a.Create("acme", "acme.test")
+	globex := a.Create("globex", "globex.test")
+
+	a.Post("http://acme.test/notes/queued", url.Values{"body": {"for acme"}}).AssertOK()
+	a.Post("http://globex.test/notes/queued", url.Values{"body": {"for globex"}}).AssertOK()
+	if got := testapp.Notes(t, a.In(acme)); len(got) != 0 {
+		t.Fatalf("the job ran before a worker took it: %v", got)
+	}
+
+	a.Command("tenants:queue-work --stop-when-empty").AssertSuccessful()
+
+	if got := testapp.Notes(t, a.In(acme)); !slices.Equal(got, []string{"for acme"}) {
+		t.Fatalf("acme's notes are %v", got)
+	}
+	if got := testapp.Notes(t, a.In(globex)); !slices.Equal(got, []string{"for globex"}) {
+		t.Fatalf("globex's notes are %v", got)
+	}
 }
