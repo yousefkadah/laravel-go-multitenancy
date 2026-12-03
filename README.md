@@ -43,6 +43,12 @@ service and a Rust service can share one tenant registry).
 
 ```sh
 go get github.com/yousefkadah/laravel-go-multitenancy
+```
+
+Wrap your options with `tenancy.Install(options)` in `bootstrap/app.go` (see
+below), then scaffold the tenant files:
+
+```sh
 go run . tenancy:install   # creates routes/tenant.go and database/migrations/tenant
 ```
 

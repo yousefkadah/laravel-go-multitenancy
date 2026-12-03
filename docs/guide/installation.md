@@ -4,6 +4,24 @@ Requirements: Go 1.27 and `go.laravel.com` v0.1.
 
 ```sh
 go get github.com/yousefkadah/laravel-go-multitenancy
+```
+
+## Wire it into the application
+
+Wrap your options with `tenancy.Install`. To start, it needs nothing else:
+
+```go
+// bootstrap/app.go
+func Options() laravel.Options {
+	return tenancy.Install(laravel.Options{
+		// ... your options, unchanged
+	})
+}
+```
+
+The package's commands are now available. Scaffold the tenant files:
+
+```sh
 go run . tenancy:install
 ```
 
@@ -13,11 +31,8 @@ go run . tenancy:install
 - `routes/tenant.go`, with an example tenant route;
 - `database/migrations/tenant/migrations.go`, the list of tenant migrations.
 
-It never overwrites existing files.
-
-## Wire it into the application
-
-Wrap your options with `tenancy.Install`:
+It never overwrites existing files, and prints the next step: hand both to
+`Install`:
 
 ```go
 // bootstrap/app.go
