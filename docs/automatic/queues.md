@@ -22,8 +22,8 @@ go run . tenants:queue-work redis --queue=high,default
 Before each job, it reads the tenant ID that the job's payload carries,
 initializes that tenant, and only then lets Laravel Go decode and run the job.
 So everything about the job runs in the tenant: the models it holds, its
-queries, its cache calls, and Laravel's own queued mail, notifications, and
-listeners. Jobs dispatched outside tenants run centrally. A job whose tenant
+queries, its cache calls, Laravel's own queued mail, notifications, and
+listeners, and the steps of workflows started in the tenant. Jobs dispatched outside tenants run centrally. A job whose tenant
 was deleted is deleted.
 
 The queue's own bookkeeping (the `jobs` and `failed_jobs` tables, batches)

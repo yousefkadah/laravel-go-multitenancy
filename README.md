@@ -135,7 +135,7 @@ Creating a tenant creates its database, runs `TenantMigrations` in it, and
 | Queued jobs on the sync queue | ✅ | they run in the request's context |
 | Queued jobs, mail, notifications, listeners on a worker | ✅ | run `tenants:queue-work` instead of `queue:work` |
 | …on Laravel's own `queue:work` | ⚠️ | embed `tenancy.TenantAware` in the job |
-| Workflows | ⚠️ | not verified; call `tenancy.Restore(ctx)` in a step |
+| Workflows | ✅ | steps run in the tenant that started the run, with `tenants:queue-work` or the sync queue |
 | Events and synchronous listeners | ✅ | the context flows through |
 | Logs | ✅ | every line logged with the context carries `tenant=<id>` |
 | Sessions | ✅ | per domain by cookie; `ScopeSessions` on tenant routes for path/header identification |

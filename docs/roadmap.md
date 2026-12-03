@@ -10,7 +10,6 @@
 - **Broadcasting channel and search index prefixes.**
 - **Tenant-aware disks and named cache stores**, if Laravel Go adds hooks
   for them, so `storage.From(ctx)` needs no helper.
-- **Workflows**: verify and document tenant propagation.
 - **Parallel testing** helpers.
 
 Ideas and pull requests are welcome on
