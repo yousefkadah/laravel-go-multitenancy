@@ -1,9 +1,16 @@
 # Bootstrappers
 
-When a tenant is identified, `tenancy.Initialize` runs the bootstrappers that
-`TENANCY_BOOTSTRAPPERS` names (default `database,cache,filesystem,queue`), in
-order, and dispatches `InitializingTenancy` and `TenancyInitialized`.
-`tenancy.End` reverts them and dispatches `EndingTenancy` and `TenancyEnded`.
+When a tenant is identified, `tenancy.Initialize` runs the bootstrappers and
+dispatches `InitializingTenancy` and `TenancyInitialized`. Each bootstrapper
+has a kind (`tenancy.BootstrapperKind`). `TENANCY_BOOTSTRAPPERS` (or
+`Config.Bootstrappers`) lists the kinds to run, by default
+`database,cache,filesystem,queue`, plus `redis` if you want it. The
+`session`, `log`, and `url` bootstrappers always run. They run in this order:
+database, cache, filesystem, queue, session, redis, log, url, then your own.
+An unknown kind in `TENANCY_BOOTSTRAPPERS` stops the application at startup.
+
+`tenancy.End` reverts them in reverse order and dispatches `EndingTenancy`
+and `TenancyEnded`.
 
 ## database
 
@@ -71,24 +78,40 @@ line logged with the context carries it.
 ## URLs
 
 Inside a tenant request, Laravel Go generates URLs from the request's host, so
-`urls.To` and `urls.Route` point at the tenant. In a job or a command, use
+`urls.To` and `urls.Route` point at the tenant. In a job or a command that
+runs in a tenant, `tenancy.TenantURL(ctx, "/path")` returns the URL on the
+tenant's primary domain. For any tenant, use
 `tenancy.From(ctx).URL(ctx, tenant, "/path")`.
 
 ## Your own bootstrappers
 
+Implement `tenancy.Bootstrapper`: `Kind` names it, and `Bootstrap` returns
+a copy of the context scoped to the tenant. `bootstrapper.WithValue` stores
+a value for your kind, and `bootstrapper.Value` reads it back, but only
+while your bootstrapper is active for the context's tenant:
+
 ```go
-type searchIndex struct{}
+const Search bootstrapper.Kind = "search"
 
-func (searchIndex) Name() string { return "search" }
+type SearchBootstrapper struct{}
 
-func (searchIndex) Bootstrap(ctx context.Context, tenant *tenancy.Tenant) (context.Context, error) {
-	return context.WithValue(ctx, indexKey{}, "tenant_"+tenant.ID), nil
+func (SearchBootstrapper) Kind() bootstrapper.Kind { return Search }
+
+func (SearchBootstrapper) Bootstrap(ctx context.Context, t *tenancy.Tenant) (context.Context, error) {
+	return bootstrapper.WithValue(ctx, Search, "tenant_"+t.ID+"_"), nil
+}
+
+func IndexName(ctx context.Context, name string) string {
+	prefix, _ := bootstrapper.Value[string](ctx, Search) // "" outside a tenant
+	return prefix + name
 }
 
 tenancy.Install(options, func(cfg *tenancy.Config) {
-	cfg.ExtraBootstrappers = append(cfg.ExtraBootstrappers, searchIndex{})
+	cfg.ExtraBootstrappers = append(cfg.ExtraBootstrappers, SearchBootstrapper{})
 })
 ```
 
-Implement `Revert(ctx context.Context) context.Context` too if the
-bootstrapper has something to undo when tenancy ends.
+Implement `Revert(ctx context.Context) context.Context` too
+(`tenancy.Reverter`) if the bootstrapper has something to undo when tenancy
+ends. A bootstrapper whose kind is a built-in kind, such as
+`bootstrapper.Cache`, replaces the built-in one.

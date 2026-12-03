@@ -7,26 +7,36 @@ names. The tenant's database name is `TENANCY_DB_PREFIX` + ID +
 
 ## Managers
 
-The template URL's scheme picks the database manager:
+The template URL's scheme is its driver (`tenancy.DatabaseDriver`), which
+picks the database manager:
 
-| Scheme | Manager | Each tenant gets |
+| Driver | Manager (`database` package) | Each tenant gets |
 |---|---|---|
-| `sqlite:` | `SQLiteDatabaseManager` | a file beside the central database file (`database/` if the central database is in memory) |
-| `postgres:`, `postgresql:` | `PostgresDatabaseManager` | a database on the same server |
-| `postgres:` with `TENANCY_POSTGRES_MODE=schema` | `PostgresSchemaManager` | a schema in the central database, selected with `search_path` |
-| `mysql:`, `mariadb:` | `MySQLDatabaseManager` | a database on the same server |
+| `sqlite` | `SQLiteManager` | a file beside the central database file (`database/` if the central database is in memory) |
+| `postgres` (also `postgresql:` URLs) | `PostgresManager` | a database on the same server |
+| `postgres` with `TENANCY_POSTGRES_MODE=schema` | `PostgresSchemaManager` | a schema in the central database, selected with `search_path` |
+| `mysql`, `mariadb` | `MySQLManager` | a database on the same server |
 
 The connecting user needs permission to create and drop databases (or
-schemas). Names are validated and quoted; creating a tenant whose database
-already exists fails with `*tenancy.DatabaseExistsError`, so a new tenant
-never inherits someone else's data.
+schemas). Names are validated and quoted. Creating a tenant whose database
+already exists fails with an error that matches
+`errors.Is(err, tenancy.ErrDatabaseAlreadyExists)` (a 409), so a new tenant
+never inherits someone else's data. An invalid name matches
+`tenancy.ErrInvalidDatabaseName`.
 
 Add or replace a manager by implementing `tenancy.DatabaseManager`
-(`Configure`, `Create`, `Delete`, `Exists`):
+(`Configure`, `Create`, `Delete`, `Exists`) and registering it under its
+driver:
 
 ```go
-cfg.Database.Managers = map[string]tenancy.DatabaseManager{"cockroach": myManager{}}
+cfg.Database.Managers = map[tenancy.DatabaseDriver]tenancy.DatabaseManager{
+	"cockroach":    CockroachManager{},    // a driver of your own
+	database.MySQL: AuditedMySQLManager{}, // replaces the built-in one
+}
 ```
+
+[Architecture & extending](/architecture#a-database-manager-support-another-database)
+has a complete manager.
 
 ## Per-tenant overrides
 

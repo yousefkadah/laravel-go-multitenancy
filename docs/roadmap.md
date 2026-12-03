@@ -22,12 +22,17 @@ Ideas and pull requests are welcome on
 First release, for `go.laravel.com` v0.1.
 
 - `tenancy.Install`, tenants with custom or UUIDv7 IDs, JSON data, and domains.
+- One folder per concern behind a single root import; typed enums, errors for
+  `errors.Is`/`errors.As`, and an interface plus registry per extension point
+  (see [Architecture & extending](/architecture)).
 - Identification by domain, subdomain, path, request data, and Origin header;
   central domains, guards, universal routes, early identification, cached
   resolvers, tenant-aware `TrustHosts`.
-- Bootstrappers: database, cache, filesystem, queue, redis, and your own.
+- Bootstrappers: database, cache, filesystem, queue, redis, session, log,
+  url, and your own.
 - Database managers: SQLite, PostgreSQL (database or schema), MySQL, MariaDB.
-- Lifecycle pipeline, sync or queued, with the full event set.
+- Lifecycle pipelines, sync or queued, with steps of your own and the full
+  event set.
 - `tenants:queue-work` and `TenantAware`.
 - Single-database tenancy helpers and tenant-scoped validation rules.
 - All `tenancy:*` and `tenants:*` commands.

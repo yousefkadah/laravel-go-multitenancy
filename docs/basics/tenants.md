@@ -39,8 +39,32 @@ domain, err := t.AddDomain(r, "acme", "acme.org")
 err = t.RemoveDomain(r, "acme.org")
 ```
 
-Tenant IDs must match `^[A-Za-z0-9_-]{1,190}$`. A missing tenant is a
+Tenant IDs must match `^[A-Za-z0-9_-]{1,190}$`; another ID fails with a
+`*tenancy.InvalidIDError` (a 422). A missing tenant matches
+`errors.Is(err, tenancy.ErrTenantNotFound)` and is a
 `*tenancy.NotFoundError`, which renders as a 404.
+
+## Storage and IDs
+
+Tenants are loaded and saved through `Config.Repository`
+(`tenancy.TenantRepository`), by default the central tables above. Wrap it to
+cache lookups, or replace it with your own store:
+
+```go
+cfg.Repository = tenant.Cached(tenant.DatabaseRepository{}, time.Minute)
+```
+
+Tenants created without an ID get one from `Config.IDGenerator`, by default
+a UUIDv7:
+
+```go
+cfg.IDGenerator = tenant.IDGeneratorFunc(func(ctx context.Context) (string, error) {
+	return "t" + strconv.FormatInt(time.Now().UnixNano(), 36), nil
+})
+```
+
+`tenant.Status` (`tenancy.TenantStatus`) tells active, pending, and
+maintenance tenants apart: `acme.Status()`.
 
 ## Data
 

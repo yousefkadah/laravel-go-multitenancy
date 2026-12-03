@@ -70,6 +70,7 @@ export default defineConfig({
         ],
       },
       { text: 'Testing', link: '/testing' },
+      { text: 'Architecture & extending', link: '/architecture' },
       { text: 'Configuration reference', link: '/configuration' },
       { text: 'Comparison with stancl/tenancy', link: '/comparison' },
       { text: 'Roadmap & changelog', link: '/roadmap' },

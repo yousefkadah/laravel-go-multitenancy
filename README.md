@@ -35,6 +35,7 @@ service and a Rust service can share one tenant registry).
 - [Lifecycle and events](#lifecycle-and-events)
 - [Console commands](#console-commands)
 - [Features](#features)
+- [Architecture and extending](#architecture-and-extending)
 - [Testing](#testing)
 - [Feature matrix and comparison with stancl/tenancy](#feature-matrix-and-comparison-with-stancltenancy)
 - [Roadmap](#roadmap)
@@ -147,7 +148,7 @@ Creating a tenant creates its database, runs `TenantMigrations` in it, and
 | Sessions | ✅ | per domain by cookie; `ScopeSessions` on tenant routes for path/header identification |
 | Console commands | ✅ | `tenants:run <any command>` runs it once per tenant |
 | URL generation inside a tenant request | ✅ | Laravel Go roots URLs at the request's host |
-| URL generation in jobs and commands | ⚠️ | `tenancy.From(ctx).URL(ctx, tenant, path)` |
+| URL generation in jobs and commands | ⚠️ | `tenancy.TenantURL(ctx, path)` |
 | Files | ⚠️ | `tenancy.Storage(ctx)` instead of `storage.From(ctx)` |
 | Redis keys | ⚠️ | `tenancy.RedisKey(ctx, key)` |
 | Per-tenant config values | ⚠️ | `tenancy.Setting(ctx, key, fallback)` |
@@ -172,7 +173,7 @@ with the Laravel Rust package.
 | Variable | Default | |
 |---|---|---|
 | `TENANCY_CENTRAL_DOMAINS` | `localhost,127.0.0.1` | hosts of the central app; tenancy never starts on them |
-| `TENANCY_BOOTSTRAPPERS` | `database,cache,filesystem,queue` | also `redis` |
+| `TENANCY_BOOTSTRAPPERS` | `database,cache,filesystem,queue` | also `redis`; `session`, `log`, and `url` always run |
 | `TENANCY_DB_PREFIX` | `tenant` | database name = prefix + ID + suffix |
 | `TENANCY_DB_SUFFIX` | `""` (`.sqlite` on SQLite) | |
 | `TENANCY_DB_TEMPLATE_CONNECTION` | default connection | connection tenant databases copy |
@@ -187,29 +188,41 @@ with the Laravel Rust package.
 | `TENANCY_MIGRATE_DATABASE` | `true` | lifecycle: run tenant migrations |
 | `TENANCY_SEED_DATABASE` | `false` | lifecycle: run tenant seeders |
 | `TENANCY_DELETE_DATABASE` | `true` | lifecycle: drop the database on delete |
-| `TENANCY_QUEUE_LIFECYCLE` | `false` | run the lifecycle in a queued job |
+| `TENANCY_QUEUE_LIFECYCLE` | `false` | run the lifecycle in a queued job (`LifecycleMode`) |
+
+A value that isn't one of the listed options, such as
+`TENANCY_BOOTSTRAPPERS=databse`, stops the application at startup with a
+message that names it.
 
 Everything else lives on `tenancy.Config`, set in the function you pass to
 `Install`: `TenantRoutes`, `TenantAPIRoutes`, `CentralRoutes`,
-`TenantMigrations`, `TenantRollbacks`, `TenantSeeders`, `Identification`,
-`EarlyIdentification`, `OnFail`, `ExtraBootstrappers`, `Database.Managers`,
-`MaxTenantConnections` (100), `ConnectionsPerTenant` (5), `PendingCount` (5),
-and `Features`. See the [configuration reference](https://yousefkadah.github.io/laravel-go-multitenancy/configuration).
+`TenantMigrations`, `TenantRollbacks`, `TenantSeeders`, `Identification` (a
+strategy), `Resolvers`, `EarlyIdentification`, `NotFound`,
+`ExtraBootstrappers`, `Database.Managers`, `ExtraSetUpJobs`,
+`ExtraDeleteJobs`, `Repository`, `IDGenerator`, `MaxTenantConnections`
+(100), `ConnectionsPerTenant` (5), `PendingCount` (5), and `Features`. See
+the [configuration reference](https://yousefkadah.github.io/laravel-go-multitenancy/configuration).
 
 ## Identification
 
-`Config.Identification` decides how tenant routes find their tenant.
+`Config.Identification` is the strategy tenant routes use to find their
+tenant. Each strategy also has a middleware for routes you register
+yourself.
 
-| Middleware | Finds the tenant by |
-|---|---|
-| `InitializeTenancyByDomainOrSubdomain` (default) | `acme.com` in the domains table, or `acme` for `acme.<central domain>` |
-| `InitializeTenancyByDomain` | the full host |
-| `InitializeTenancyBySubdomain` | the label before a central domain |
-| `InitializeTenancyByPath` | `/{tenant}/…`; tenant routes are prefixed for you |
-| `InitializeTenancyByRequestData` | the `X-Tenant` header, then `?tenant=` |
-| `InitializeTenancyByOriginHeader` | the `Origin` header's host (SPAs calling an API) |
+| Strategy | Middleware | Finds the tenant by |
+|---|---|---|
+| `tenancy.ByDomainOrSubdomain` (default) | `InitializeTenancyByDomainOrSubdomain` | `acme.com` in the domains table, or `acme` for `acme.<central domain>` |
+| `tenancy.ByDomain` | `InitializeTenancyByDomain` | the full host |
+| `tenancy.BySubdomain` | `InitializeTenancyBySubdomain` | the label before a central domain |
+| `tenancy.ByPath` | `InitializeTenancyByPath` | `/{tenant}/…`; tenant routes are prefixed for you |
+| `tenancy.ByRequestData` | `InitializeTenancyByRequestData` | the `X-Tenant` header, then `?tenant=` |
+| `tenancy.ByOrigin` | `InitializeTenancyByOriginHeader` | the `Origin` header's host (SPAs calling an API) |
 
-An unknown tenant is a 404 (change it with `Config.OnFail`). Also available:
+```go
+cfg.Identification = tenancy.ByPath
+```
+
+An unknown tenant is a 404. Change that with `Config.NotFound`. Also available:
 `PreventAccessFromCentralDomains`, `CentralDomainsOnly`,
 `PreventAccessFromUnwantedDomains`, `Universal{}` (a route that works on
 central and tenant domains), and `EarlyIdentification` (identify in the
@@ -217,8 +230,9 @@ global middleware stack, before sessions start). With
 `TrustTenantDomains` (on by default), Laravel's `TrustHosts` middleware also
 trusts every domain in the domains table.
 
-Resolvers work outside middleware too: `t.ResolveDomain(ctx, host)`,
-`t.ResolveSubdomain`, `t.ResolveDomainOrSubdomain`, `t.ResolveID`.
+Each strategy is a `tenancy.Resolver`. Add your own, such as one that
+identifies tenants by API key, with `Config.Resolvers`. Outside middleware,
+`identification.From(ctx).ResolveHost(ctx, host)` finds a host's tenant.
 
 ## Bootstrappers
 
@@ -234,8 +248,12 @@ When a tenant is identified, `tenancy.Initialize` runs the bootstrappers:
   Laravel Go carries into every job dispatched from it.
 - **redis** enables `tenancy.RedisKey(ctx, key)`.
 
-Add your own with `Config.ExtraBootstrappers` (implement `Name` and
-`Bootstrap`, and `Revert` if it needs to undo something).
+The **session**, **log** (`tenant=<id>` on every log line), and **url**
+(`tenancy.TenantURL`) bootstrappers always run.
+
+Add your own with `Config.ExtraBootstrappers`. Implement `Kind` and
+`Bootstrap`, and `Revert` if it needs to undo something. A bootstrapper with
+a built-in kind replaces the built-in one.
 
 Run code as a tenant yourself with `tenancy.Initialize(ctx, tenant)`,
 `tenancy.Run(ctx, tenant, fn)`, `tenancy.RunFor(ctx, id, fn)`,
@@ -257,7 +275,9 @@ Per-tenant overrides live in the tenant's data: `tenancy_db_name`,
 `tenancy_create_database: false` (the database exists already; the package
 neither creates nor drops it). Database names are validated and identifiers
 quoted; tenant IDs must match `^[A-Za-z0-9_-]{1,190}$`. Creating a tenant
-whose database already exists fails with `DatabaseExistsError`.
+whose database already exists fails with an error that matches
+`errors.Is(err, tenancy.ErrDatabaseAlreadyExists)`. Add a database of your
+own with `Config.Database.Managers`.
 
 ## Single-database tenancy
 
@@ -293,7 +313,9 @@ Also `TenantUpdated`, `RollingBackDatabase`/`DatabaseRolledBack`,
 `TenantMaintenanceModeEnabled`/`Disabled`, and
 `PendingTenantCreated`/`PendingTenantPulled`. Listen with `laravel.Listen`
 like any other event. With `TENANCY_QUEUE_LIFECYCLE=true` the database work
-runs in the `SetUpTenantDatabase` and `DeleteTenantDatabase` jobs.
+runs in the `SetUpTenantDatabase` and `DeleteTenantDatabase` jobs. Add your
+own steps, such as creating a billing customer, with `Config.ExtraSetUpJobs`
+and `Config.ExtraDeleteJobs`.
 
 ## Console commands
 
@@ -326,10 +348,33 @@ Optional features go in `Config.Features`:
 - `tenancy.TenantAssets{}` — serves each tenant's files at
   `/tenancy/assets/…`, with the `tenantAsset` template function.
 
+Write your own by implementing `tenancy.Feature` (see
+[ARCHITECTURE.md](ARCHITECTURE.md#a-feature)).
+
 Always available: maintenance mode (`t.Down`, `t.Up`), pending tenants
 (`t.CreatePending`, `t.PullPending`, `t.ClearPending`), `RedirectToTenant`,
 `t.URL`, `GlobalAsset`, `Setting`, and the `tenant`/`tenantID` template
 functions.
+
+## Architecture and extending
+
+The root package is the only import an application needs. Behind it, each
+concern has its own folder, and each folder has one interface to plug into:
+
+| Folder | Extension point |
+|---|---|
+| `tenant/` | `Repository` (`tenant.Cached` caches any repository), `IDGenerator` |
+| `identification/` | `Resolver`, keyed by strategy (`CachedResolver` caches any resolver); `TenantNotFoundHandler` |
+| `bootstrapper/` | `Bootstrapper`, keyed by kind |
+| `database/` | `Manager`, keyed by driver |
+| `lifecycle/` | `Job`, keyed by step |
+| `features/<name>/` | `Feature` |
+| `events/`, `singledb/`, `migrations/`, `internal/commands/`, `tenancytest/` | |
+
+Strategies, kinds, drivers, steps, and statuses are typed enums with
+`String`, `Valid`, and `Parse…`. Errors work with `errors.Is` and
+`errors.As`, and carry their HTTP status. [ARCHITECTURE.md](ARCHITECTURE.md)
+has the folder map, the request flow, and a recipe for each extension point.
 
 ## Testing
 

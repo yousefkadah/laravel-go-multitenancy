@@ -7,7 +7,7 @@ Shared with the Laravel Rust package: same names, same defaults.
 | Variable | Default | Description |
 |---|---|---|
 | `TENANCY_CENTRAL_DOMAINS` | `localhost,127.0.0.1` | Comma-separated hosts of the central application. The first one gets `CentralRoutes`. |
-| `TENANCY_BOOTSTRAPPERS` | `database,cache,filesystem,queue` | Bootstrappers to run: `database`, `cache`, `filesystem`, `queue`, `redis`. |
+| `TENANCY_BOOTSTRAPPERS` | `database,cache,filesystem,queue` | Bootstrappers to run: `database`, `cache`, `filesystem`, `queue`, `redis`. `session`, `log`, and `url` always run. |
 | `TENANCY_DB_PREFIX` | `tenant` | Put before the tenant ID in database names. |
 | `TENANCY_DB_SUFFIX` | `""` (`.sqlite` on SQLite) | Put after the tenant ID in database names. |
 | `TENANCY_DB_TEMPLATE_CONNECTION` | the default connection | Connection whose URL tenant databases copy. |
@@ -22,7 +22,11 @@ Shared with the Laravel Rust package: same names, same defaults.
 | `TENANCY_MIGRATE_DATABASE` | `true` | Run tenant migrations after creating it. |
 | `TENANCY_SEED_DATABASE` | `false` | Run tenant seeders after migrating. |
 | `TENANCY_DELETE_DATABASE` | `true` | Drop the database when a tenant is deleted. |
-| `TENANCY_QUEUE_LIFECYCLE` | `false` | Run the database lifecycle in queued jobs. |
+| `TENANCY_QUEUE_LIFECYCLE` | `false` | Run the database lifecycle in queued jobs (`LifecycleMode`). |
+
+Values with a fixed set of options (`TENANCY_BOOTSTRAPPERS`,
+`TENANCY_POSTGRES_MODE`) are parsed into typed values at startup; a value
+that isn't an option stops the application with a message that names it.
 
 ## `tenancy.Config`
 
@@ -33,15 +37,22 @@ environment is read, so it can change any field.
 |---|---|---|
 | `TenantRoutes`, `TenantAPIRoutes` | | Tenant routes for the web and api groups. |
 | `CentralRoutes` | | Central routes, on the first central domain. |
-| `Identification` | `InitializeTenancyByDomainOrSubdomain{}` | Middleware for tenant routes. |
+| `Identification` | `tenancy.ByDomainOrSubdomain` | Strategy for tenant routes: `ByDomain`, `BySubdomain`, `ByDomainOrSubdomain`, `ByPath`, `ByRequestData`, `ByOrigin`, or your own. |
+| `Resolvers` | | Your own `tenancy.Resolver`s by strategy; one under a built-in strategy replaces it. |
 | `EarlyIdentification` | `false` | Identify in the global middleware stack. |
 | `TrustTenantDomains` | `true` | Replace `TrustHosts` with one that trusts tenant domains. |
-| `OnFail` | 404 | Response when no tenant matches. |
+| `NotFound` | 404 | `tenancy.TenantNotFoundHandler` for requests whose tenant isn't found. |
 | `TenantMigrations` | | `[]db.Migration` for tenant databases. |
 | `TenantRollbacks` | | Undo functions by migration name, for `tenants:rollback`. |
 | `TenantSeeders` | | `[]laravel.Seeder` for tenant databases. |
-| `ExtraBootstrappers` | | Your own bootstrappers, run after the built-in ones. |
-| `Database.Managers` | | Database managers by URL scheme. |
+| `Bootstrappers` | from `TENANCY_BOOTSTRAPPERS` | `[]tenancy.BootstrapperKind` to run. |
+| `ExtraBootstrappers` | | Your own bootstrappers, run after the built-in ones; one of a built-in kind replaces it. |
+| `Database.PostgresMode` | from `TENANCY_POSTGRES_MODE` | `database.PostgresDatabase` or `database.PostgresSchema`. |
+| `Database.Managers` | | `tenancy.DatabaseManager`s by `tenancy.DatabaseDriver` (the URL scheme). |
+| `LifecycleMode` | `lifecycle.Sync` | `lifecycle.Queued` runs the pipelines in queued jobs. |
+| `ExtraSetUpJobs`, `ExtraDeleteJobs` | | Your own `tenancy.LifecycleJob`s, after the built-in steps. |
+| `Repository` | `tenant.DatabaseRepository{}` | Loads and saves tenants and domains; wrap it with `tenant.Cached`. |
+| `IDGenerator` | `tenant.UUIDv7{}` | IDs of tenants created without one. |
 | `Drivers` | `Options.Drivers` | Database drivers tenant connections may use. |
 | `MaxTenantConnections` | `100` | Tenant pools kept open. |
 | `ConnectionsPerTenant` | `5` | Connections per tenant pool. |

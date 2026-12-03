@@ -23,7 +23,7 @@ what happens without you writing anything, and where you need one line.
 | Sessions | ✅ | per domain by cookie; `ScopeSessions` on tenant routes |
 | Console commands | ✅ | `tenants:run <any command>` runs it once per tenant |
 | URL generation inside a tenant request | ✅ | Laravel Go roots URLs at the request's host |
-| URL generation in jobs and commands | ⚠️ | `tenancy.From(ctx).URL(ctx, tenant, path)` |
+| URL generation in jobs and commands | ⚠️ | `tenancy.TenantURL(ctx, path)` |
 | Files | ⚠️ | `tenancy.Storage(ctx)` instead of `storage.From(ctx)` |
 | Redis keys | ⚠️ | `tenancy.RedisKey(ctx, key)` |
 | Per-tenant config values | ⚠️ | `tenancy.Setting(ctx, key, fallback)` |
