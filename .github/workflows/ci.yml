@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: go vet
+        run: go vet ./...
+      - name: go mod tidy
+        run: go mod tidy && git diff --exit-code go.mod go.sum
+
+  test-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - run: go test -race ./...
+      - name: Example application
+        working-directory: examples/saas
+        run: go test ./...
+
+  test-servers:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: central
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: central
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -psecret"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TENANCY_TEST_POSTGRES_URL: postgres://postgres:secret@127.0.0.1:5432/central?sslmode=disable
+      TENANCY_TEST_MYSQL_URL: mysql://root:secret@127.0.0.1:3306/central
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Integration tests
+        run: go test -run 'Postgres|MySQL' -v ./...
+      - name: Whole suite on PostgreSQL
+        run: go test -p 1 ./...
+        env:
+          TENANCY_TEST_DATABASE_URL: postgres://postgres:secret@127.0.0.1:5432/central?sslmode=disable
+      - name: Whole suite on MySQL
+        run: go test -p 1 ./...
+        env:
+          TENANCY_TEST_DATABASE_URL: mysql://root:secret@127.0.0.1:3306/central
