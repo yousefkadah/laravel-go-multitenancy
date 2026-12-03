@@ -100,8 +100,14 @@ func (f Impersonation) handle(r *web.Request) *web.Response {
 		return web.Abort(http.StatusForbidden)
 	}
 	token := tokens[0]
-	if _, err := db.Table(impersonationTable).WhereEq("token", token.Token).Delete(ctx); err != nil {
+	// Claim the token by deleting it: only the request whose delete removed
+	// the row may sign in, so two requests racing with one token can't both.
+	claimed, err := db.Table(impersonationTable).WhereEq("token", token.Token).Delete(ctx)
+	if err != nil {
 		return web.Fail(err)
+	}
+	if claimed == 0 {
+		return web.Abort(http.StatusForbidden)
 	}
 	if time.Since(token.CreatedAt) > f.TTL {
 		return web.Abort(http.StatusForbidden)
