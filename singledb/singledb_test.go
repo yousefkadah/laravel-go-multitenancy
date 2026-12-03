@@ -1,4 +1,4 @@
-package tenancy_test
+package singledb_test
 
 import (
 	"context"
@@ -11,15 +11,15 @@ import (
 	"go.laravel.com/schema"
 	"go.laravel.com/validation"
 
-	tenancy "github.com/yousefkadah/laravel-go-multitenancy"
 	"github.com/yousefkadah/laravel-go-multitenancy/internal/testapp"
+	"github.com/yousefkadah/laravel-go-multitenancy/singledb"
 )
 
 // Project is a single-database model: every tenant's projects share one
 // table.
 type Project struct {
 	ID int64 `json:"id"`
-	tenancy.BelongsToTenant
+	singledb.BelongsToTenant
 	Name string `json:"name"`
 }
 
@@ -69,27 +69,27 @@ func TestBelongsToTenantFillsAndGuardsTenantID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mine, err := tenancy.Query[Project](acme).Get(acme)
+	mine, err := singledb.Query[Project](acme).Get(acme)
 	if err != nil || len(mine) != 1 || mine[0].Name != "Rocket" {
 		t.Fatalf("acme sees %v, %v", mine, err)
 	}
-	if _, err := tenancy.Find[Project](globex, rocket.ID); err == nil {
+	if _, err := singledb.Find[Project](globex, rocket.ID); err == nil {
 		t.Fatal("globex found acme's project")
 	}
-	if err := model.Update(globex, &rocket, db.Values{"name": "Stolen"}); !errors.Is(err, tenancy.ErrOtherTenant) {
+	if err := model.Update(globex, &rocket, db.Values{"name": "Stolen"}); !errors.Is(err, singledb.ErrOtherTenant) {
 		t.Fatalf("globex updated acme's project: %v", err)
 	}
-	if err := model.Delete(globex, &rocket); !errors.Is(err, tenancy.ErrOtherTenant) {
+	if err := model.Delete(globex, &rocket); !errors.Is(err, singledb.ErrOtherTenant) {
 		t.Fatalf("globex deleted acme's project: %v", err)
 	}
-	if err := model.Update(acme, &rocket, db.Values{"tenant_id": "globex"}); !errors.Is(err, tenancy.ErrOtherTenant) {
+	if err := model.Update(acme, &rocket, db.Values{"tenant_id": "globex"}); !errors.Is(err, singledb.ErrOtherTenant) {
 		t.Fatalf("acme moved its project to globex: %v", err)
 	}
 	if err := model.Update(acme, &rocket, db.Values{"name": "Rocket 2"}); err != nil {
 		t.Fatal(err)
 	}
 	// Outside a tenant, Query sees every row.
-	all, err := tenancy.Query[Project](a.Context()).Get(a.Context())
+	all, err := singledb.Query[Project](a.Context()).Get(a.Context())
 	if err != nil || len(all) != 2 {
 		t.Fatalf("central sees %d projects: %v", len(all), err)
 	}
@@ -113,7 +113,7 @@ func TestScopeThroughLimitsChildRowsToTheTenantsParents(t *testing.T) {
 		}
 	}
 
-	tasks, err := model.Query[Task]().Scope(tenancy.ScopeThrough[Task](acme, "project_id", "projects")).Get(acme)
+	tasks, err := model.Query[Task]().Scope(singledb.ScopeThrough[Task](acme, "project_id", "projects")).Get(acme)
 	if err != nil || len(tasks) != 1 || tasks[0].Title != "launch" {
 		t.Fatalf("acme sees tasks %v, %v", tasks, err)
 	}
@@ -129,17 +129,17 @@ func TestUniqueAndExistsAreTenantScoped(t *testing.T) {
 	}
 	name := validation.Field{Path: "name", Value: "Rocket", Present: true}
 
-	if err := tenancy.Unique[Project]("name").Validate(acme, name); err == nil {
+	if err := singledb.Unique[Project]("name").Validate(acme, name); err == nil {
 		t.Fatal("acme may reuse its own project's name")
 	}
-	if err := tenancy.Unique[Project]("name").Validate(globex, name); err != nil {
+	if err := singledb.Unique[Project]("name").Validate(globex, name); err != nil {
 		t.Fatalf("globex may not use a name acme uses: %v", err)
 	}
 	id := validation.Field{Path: "project_id", Value: rocket.ID, Present: true}
-	if err := tenancy.Exists[Project]("id").Validate(acme, id); err != nil {
+	if err := singledb.Exists[Project]("id").Validate(acme, id); err != nil {
 		t.Fatalf("acme's project doesn't exist for acme: %v", err)
 	}
-	if err := tenancy.Exists[Project]("id").Validate(globex, id); err == nil {
+	if err := singledb.Exists[Project]("id").Validate(globex, id); err == nil {
 		t.Fatal("globex may reference acme's project")
 	}
 }
