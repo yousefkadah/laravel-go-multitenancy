@@ -1,6 +1,6 @@
 # Introduction
 
-Laravel Go Multitenancy turns a [Laravel Go](https://go.laravel.com) application
+Laravel Go Multitenancy turns a [Laravel Go](https://laravel.com/go/docs) application
 into a multi-tenant one: many customers (tenants), each with their own data,
 served by one deployment. It follows the ideas of
 [stancl/tenancy](https://tenancyforlaravel.com) for PHP, rewritten for Laravel Go.

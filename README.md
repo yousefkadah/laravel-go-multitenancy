@@ -5,7 +5,7 @@
 [![Docs](https://img.shields.io/badge/docs-yousefkadah.github.io-00ADD8)](https://yousefkadah.github.io/laravel-go-multitenancy/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
-Automatic multi-tenancy for [Laravel Go](https://go.laravel.com) applications,
+Automatic multi-tenancy for [Laravel Go](https://laravel.com/go/docs) applications,
 in the spirit of [stancl/tenancy](https://tenancyforlaravel.com) for PHP.
 
 Install it, put your tenant routes in one place, and the rest of your code —
