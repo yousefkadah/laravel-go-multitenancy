@@ -43,19 +43,15 @@ import (
 type Tenancy struct {
 	configure []func(cfg *Config)
 
-	mu       sync.RWMutex
-	cfg      Config
-	appCfg   *config.Config
-	app      *laravel.App
-	dbs      *database.Databases
-	repo     tenant.Repository
-	boots    []bootstrapper.Bootstrapper
-	ident    *identification.Service
-	lc       *lifecycle.Service
-	features []Feature
-
-	impersonationPath string
-	assetPath         string
+	mu     sync.RWMutex
+	cfg    Config
+	appCfg *config.Config
+	app    *laravel.App
+	dbs    *database.Databases
+	repo   tenant.Repository
+	boots  []bootstrapper.Bootstrapper
+	ident  *identification.Service
+	lc     *lifecycle.Service
 }
 
 // New returns the package. Each configure function changes the settings

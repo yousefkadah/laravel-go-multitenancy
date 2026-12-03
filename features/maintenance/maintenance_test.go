@@ -1,4 +1,4 @@
-package tenancy_test
+package maintenance_test
 
 import (
 	"testing"

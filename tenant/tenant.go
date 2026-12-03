@@ -121,3 +121,16 @@ func (t *Tenant) Status() Status {
 
 	return Active
 }
+
+// NewTenant describes a tenant to create with tenancy.Tenancy.Create.
+type NewTenant struct {
+	// ID is the tenant's ID, such as acme. When empty, Create generates one
+	// with the IDGenerator (a UUIDv7 by default).
+	ID string
+	// Data holds custom attributes, and reserved tenancy_ keys such as
+	// tenancy_db_name.
+	Data map[string]any
+	// Domains are the tenant's domains: full hostnames such as acme.com, or
+	// subdomain labels such as acme.
+	Domains []string
+}

@@ -14,19 +14,6 @@ import (
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
-// NewTenant describes a tenant to create with [Tenancy.Create].
-type NewTenant struct {
-	// ID is the tenant's ID, such as acme. When empty, Create generates one
-	// with Config.IDGenerator (a UUIDv7 by default).
-	ID string
-	// Data holds custom attributes, and reserved tenancy_ keys such as
-	// tenancy_db_name.
-	Data map[string]any
-	// Domains are the tenant's domains: full hostnames such as acme.com, or
-	// subdomain labels such as acme.
-	Domains []string
-}
-
 // Repository returns the repository that loads and saves tenants:
 // Config.Repository, or the central tenants and domains tables.
 func (t *Tenancy) Repository() tenant.Repository {
@@ -36,9 +23,10 @@ func (t *Tenancy) Repository() tenant.Repository {
 	return t.repo
 }
 
-// forget forgets every cached lookup of the tenant with id, after it or its
-// domains changed.
-func (t *Tenancy) forget(id string) {
+// Forget forgets every cached lookup of the tenant with id, on this
+// server. The package calls it after it changes a tenant or its domains;
+// call it after you change them some other way, such as with SQL.
+func (t *Tenancy) Forget(id string) {
 	t.identification().Forget(id)
 	if forgetter, ok := t.Repository().(tenant.Forgetter); ok {
 		forgetter.Forget(id)
@@ -113,7 +101,7 @@ func (t *Tenancy) Create(ctx context.Context, nt NewTenant) (*Tenant, error) {
 	if err := t.Repository().Insert(cctx, tn, names); err != nil {
 		return nil, err
 	}
-	t.forget(tn.ID)
+	t.Forget(tn.ID)
 	if err := event.Dispatch(cctx, TenantCreated{Tenant: tn}); err != nil {
 		return tn, err
 	}
@@ -139,7 +127,7 @@ func (t *Tenancy) Update(ctx context.Context, tn *Tenant) error {
 	if err := t.Repository().Update(ctx, tn); err != nil {
 		return err
 	}
-	t.forget(tn.ID)
+	t.Forget(tn.ID)
 
 	return event.Dispatch(tenant.Central(ctx), TenantUpdated{Tenant: tn})
 }
@@ -168,7 +156,7 @@ func (t *Tenancy) Delete(ctx context.Context, id string) error {
 	if err := t.Repository().Delete(cctx, tn.ID); err != nil {
 		return err
 	}
-	t.forget(tn.ID)
+	t.Forget(tn.ID)
 	if err := event.Dispatch(cctx, TenantDeleted{Tenant: tn}); err != nil {
 		return err
 	}
@@ -193,7 +181,7 @@ func (t *Tenancy) AddDomain(ctx context.Context, id, domain string) (Domain, err
 	if err != nil {
 		return Domain{}, err
 	}
-	t.forget(tn.ID)
+	t.Forget(tn.ID)
 
 	return created, event.Dispatch(tenant.Central(ctx), DomainCreated{Tenant: tn, Domain: created})
 }
@@ -217,7 +205,7 @@ func (t *Tenancy) RemoveDomain(ctx context.Context, domain string) error {
 	if err := t.Repository().RemoveDomain(ctx, name); err != nil {
 		return err
 	}
-	t.forget(tn.ID)
+	t.Forget(tn.ID)
 
 	return event.Dispatch(tenant.Central(ctx), DomainDeleted{Tenant: tn, Domain: removed})
 }

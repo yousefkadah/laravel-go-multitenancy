@@ -11,6 +11,7 @@ import (
 
 	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
+	"github.com/yousefkadah/laravel-go-multitenancy/features/maintenance"
 	"github.com/yousefkadah/laravel-go-multitenancy/identification"
 	"github.com/yousefkadah/laravel-go-multitenancy/lifecycle"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
@@ -59,7 +60,7 @@ func (t *Tenancy) Register(app *laravel.Registrar) error {
 
 	var errs []error
 	for _, feature := range cfg.Features {
-		if err := feature.Register(t, app); err != nil {
+		if err := feature.Register(app); err != nil {
 			errs = append(errs, fmt.Errorf("the feature %T: %w", feature, err))
 		}
 	}
@@ -118,7 +119,7 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 		CentralDomains: cfg.CentralDomains,
 		Initialize:     t.Initialize,
 		NotFound:       cfg.NotFound,
-		Checks:         []identification.Check{maintenanceResponse},
+		Checks:         []identification.Check{maintenance.Check},
 	}
 	if _, err := ident.Resolver(cfg.Identification); err != nil {
 		return err
@@ -136,7 +137,6 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 	t.ident = ident
 	t.boots = t.selectBootstrappers(cfg)
 	t.lc = t.newLifecycle(cfg)
-	t.features = cfg.Features
 
 	return nil
 }

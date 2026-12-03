@@ -14,6 +14,8 @@ type (
 	Tenant = tenant.Tenant
 	// Domain is a row of the central domains table. See [tenant.Domain].
 	Domain = tenant.Domain
+	// NewTenant describes a tenant to create with [Tenancy.Create].
+	NewTenant = tenant.NewTenant
 	// TenantStatus is a tenant's status: active, pending, or maintenance.
 	TenantStatus = tenant.Status
 	// TenantRepository loads and saves tenants. See [tenant.Repository].

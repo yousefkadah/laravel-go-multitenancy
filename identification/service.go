@@ -155,3 +155,15 @@ func Middleware(strategy Strategy) web.Middleware {
 
 	return ByStrategy{Strategy: strategy}
 }
+
+// Default identifies the tenant by the application's strategy
+// (tenancy.Config.Identification), for routes that should identify tenants
+// however the tenant routes do, such as the routes of features.
+type Default struct{}
+
+// Handle identifies the tenant by the configured strategy.
+func (Default) Handle(r *web.Request, next web.Next) *web.Response {
+	s := From(r)
+
+	return s.Handle(r, next, s.Strategy)
+}

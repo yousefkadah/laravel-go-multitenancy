@@ -1,6 +1,7 @@
 package tenancy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -304,7 +305,7 @@ type migrateCommand struct {
 	selection
 }
 
-func (cmd *migrateCommand) Name() string { return cmpOr(cmd.name, "tenants:migrate") }
+func (cmd *migrateCommand) Name() string { return cmp.Or(cmd.name, "tenants:migrate") }
 
 func (cmd *migrateCommand) Description() string {
 	if cmd.name != "" {
