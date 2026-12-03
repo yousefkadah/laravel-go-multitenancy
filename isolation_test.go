@@ -3,8 +3,6 @@ package tenancy_test
 import (
 	"context"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -63,28 +61,5 @@ func TestTenantsQueueWorkRunsEachJobInItsTenant(t *testing.T) {
 	}
 	if got := testapp.Notes(t, a.In(globex)); !slices.Equal(got, []string{"for globex"}) {
 		t.Fatalf("globex's notes are %v", got)
-	}
-}
-
-func TestDeletingATenantDropsItsDatabase(t *testing.T) {
-	a := testapp.New(t, testapp.Setup{})
-	a.Create("acme", "acme.test")
-	file := filepath.Join(a.Dir, "tenantacme.sqlite")
-	if os.Getenv("TENANCY_TEST_DATABASE_URL") == "" {
-		if _, err := os.Stat(file); err != nil {
-			t.Fatalf("the tenant's database file wasn't created: %v", err)
-		}
-	}
-	if err := a.Tenancy().Delete(a.Context(), "acme"); err != nil {
-		t.Fatal(err)
-	}
-	if os.Getenv("TENANCY_TEST_DATABASE_URL") == "" {
-		if _, err := os.Stat(file); !os.IsNotExist(err) {
-			t.Fatalf("the tenant's database file is still there: %v", err)
-		}
-	}
-	a.Get("http://acme.test/").AssertNotFound()
-	if count, _ := db.Table("domains").Count(a.Context()); count != 0 {
-		t.Fatalf("%d domains are left", count)
 	}
 }

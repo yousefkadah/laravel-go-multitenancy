@@ -348,14 +348,7 @@ func (cmd *migrateCommand) Run(ctx context.Context, c *console.Console) error {
 // ensureDatabase creates the tenant's database when it's missing, so
 // tenants:migrate works for tenants created with TENANCY_CREATE_DATABASE off.
 func (t *Tenancy) ensureDatabase(ctx context.Context, tn *Tenant) error {
-	if !tn.ManagesDatabase() {
-		return nil
-	}
-	if exists, err := t.DatabaseExists(ctx, tn); err != nil || exists {
-		return err
-	}
-
-	return t.CreateDatabase(ctx, tn)
+	return t.lifecycle().Runner.EnsureDatabase(ctx, tn)
 }
 
 // rollbackCommand is tenants:rollback.

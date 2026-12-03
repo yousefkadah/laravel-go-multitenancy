@@ -12,6 +12,7 @@ import (
 	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/identification"
+	"github.com/yousefkadah/laravel-go-multitenancy/lifecycle"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -33,9 +34,10 @@ func (t *Tenancy) Register(app *laravel.Registrar) error {
 
 	app.Services(t)
 	app.Services(t.ident)
+	app.Services(t.lc)
 	app.Migrations(CentralMigrations...)
 	app.Commands(t.commands()...)
-	app.Jobs(SetUpTenantDatabase{}, DeleteTenantDatabase{})
+	app.Jobs(lifecycle.SetUpTenantDatabase{}, lifecycle.DeleteTenantDatabase{})
 	app.ViewFuncs(viewFuncs)
 
 	if cfg.enabled(bootstrapper.Cache) {
@@ -83,6 +85,12 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 	if cfg.MaxTenantConnections < 1 {
 		cfg.MaxTenantConnections = 100
 	}
+	if cfg.LifecycleMode == "" {
+		cfg.LifecycleMode = lifecycle.Sync
+	}
+	if !cfg.LifecycleMode.Valid() {
+		return fmt.Errorf("Config.LifecycleMode is %q: use lifecycle.Sync or lifecycle.Queued", cfg.LifecycleMode)
+	}
 	if cfg.ConnectionsPerTenant < 1 {
 		cfg.ConnectionsPerTenant = 5
 	}
@@ -127,6 +135,7 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 	t.dbs = dbs
 	t.ident = ident
 	t.boots = t.selectBootstrappers(cfg)
+	t.lc = t.newLifecycle(cfg)
 	t.features = cfg.Features
 
 	return nil

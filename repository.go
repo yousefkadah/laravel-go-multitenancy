@@ -1,22 +1,16 @@
 package tenancy
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
-	laravel "go.laravel.com"
-	"go.laravel.com/db"
 	"go.laravel.com/event"
 	"go.laravel.com/queue"
 
-	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
-	"github.com/yousefkadah/laravel-go-multitenancy/database"
+	"github.com/yousefkadah/laravel-go-multitenancy/lifecycle"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -81,7 +75,8 @@ func (t *Tenancy) Domains(ctx context.Context, id string) ([]Domain, error) {
 
 // Create creates a tenant and its domains, then runs the lifecycle:
 // create its database, migrate it, and seed it, as Config says. With
-// Config.QueueLifecycle, the lifecycle runs in a queued job instead.
+// Config.LifecycleMode set to lifecycle.Queued, it runs in a queued job
+// instead.
 func (t *Tenancy) Create(ctx context.Context, nt NewTenant) (*Tenant, error) {
 	id := nt.ID
 	if id == "" {
@@ -105,13 +100,11 @@ func (t *Tenancy) Create(ctx context.Context, nt NewTenant) (*Tenant, error) {
 		tn.Data.V = maps.Clone(nt.Data)
 	}
 	cctx := tenant.Central(ctx)
-	if cfg := t.Config(); cfg.enabled(bootstrapper.Database) && cfg.CreateDatabase && tn.ManagesDatabase() {
+	lc := t.lifecycle()
+	if slices.Contains(lc.SetUp.Steps(), lifecycle.CreateDatabase) && tn.ManagesDatabase() {
 		// Refuse before the tenant exists rather than after.
-		if exists, err := t.DatabaseExists(cctx, tn); err != nil {
+		if err := lc.Runner.RefuseExisting(cctx, tn); err != nil {
 			return nil, err
-		} else if exists {
-			target, _, _ := t.Target(cctx, tn)
-			return nil, &database.AlreadyExistsError{Tenant: tn.ID, Database: target.Name}
 		}
 	}
 	if err := event.Dispatch(cctx, TenantCreating{Tenant: tn}); err != nil {
@@ -130,13 +123,15 @@ func (t *Tenancy) Create(ctx context.Context, nt NewTenant) (*Tenant, error) {
 		}
 	}
 
-	if t.Config().QueueLifecycle {
-		_, err = queue.Dispatch(cctx, SetUpTenantDatabase{TenantID: tn.ID})
+	if lc.Mode == lifecycle.Queued {
+		if len(lc.SetUp) > 0 {
+			_, err = queue.Dispatch(cctx, lifecycle.SetUpTenantDatabase{TenantID: tn.ID})
+		}
 
 		return tn, err
 	}
 
-	return tn, t.SetUpDatabase(cctx, tn)
+	return tn, lc.SetUp.Run(cctx, tn)
 }
 
 // Update saves the tenant's data.
@@ -160,29 +155,25 @@ func (t *Tenancy) Delete(ctx context.Context, id string) error {
 	if err := event.Dispatch(cctx, TenantDeleting{Tenant: tn}); err != nil {
 		return err
 	}
-	cfg := t.Config()
-	deleteDatabase := cfg.DeleteDatabase && tn.ManagesDatabase() && cfg.enabled(bootstrapper.Database)
-	queued := deleteDatabase && cfg.QueueLifecycle
-	if deleteDatabase && !queued {
-		if err := t.DeleteDatabase(cctx, tn); err != nil {
+	lc := t.lifecycle()
+	if lc.Mode == lifecycle.Sync {
+		if err := lc.TearDown.Run(cctx, tn); err != nil {
 			return err
 		}
 	}
 	t.Databases().Forget(tn.ID)
+	if err := lc.Runner.DeleteDomains(cctx, tn); err != nil {
+		return err
+	}
 	if err := t.Repository().Delete(cctx, tn.ID); err != nil {
 		return err
 	}
 	t.forget(tn.ID)
-	for _, domain := range tn.Domains {
-		if err := event.Dispatch(cctx, DomainDeleted{Tenant: tn, Domain: domain}); err != nil {
-			return err
-		}
-	}
 	if err := event.Dispatch(cctx, TenantDeleted{Tenant: tn}); err != nil {
 		return err
 	}
-	if queued {
-		_, err = queue.Dispatch(cctx, DeleteTenantDatabase{Tenant: *tn})
+	if lc.Mode == lifecycle.Queued && len(lc.TearDown) > 0 {
+		_, err = queue.Dispatch(cctx, lifecycle.DeleteTenantDatabase{Tenant: *tn})
 	}
 
 	return err
@@ -229,232 +220,6 @@ func (t *Tenancy) RemoveDomain(ctx context.Context, domain string) error {
 	t.forget(tn.ID)
 
 	return event.Dispatch(tenant.Central(ctx), DomainDeleted{Tenant: tn, Domain: removed})
-}
-
-// SetUpDatabase runs the lifecycle of a new tenant: create its database,
-// migrate it, and seed it, each as Config says.
-func (t *Tenancy) SetUpDatabase(ctx context.Context, tn *Tenant) error {
-	cfg := t.Config()
-	if !cfg.enabled(bootstrapper.Database) {
-		return nil
-	}
-	if cfg.CreateDatabase && tn.ManagesDatabase() {
-		if err := t.CreateDatabase(ctx, tn); err != nil {
-			return err
-		}
-	}
-	if cfg.MigrateDatabase {
-		if _, err := t.Migrate(ctx, tn, false); err != nil {
-			return err
-		}
-	}
-	if cfg.SeedDatabase {
-		if err := t.Seed(ctx, tn); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// CreateDatabase creates the tenant's database.
-func (t *Tenancy) CreateDatabase(ctx context.Context, tn *Tenant) error {
-	target, manager, err := t.Target(ctx, tn)
-	if err != nil {
-		return err
-	}
-	cctx := tenant.Central(ctx)
-	exists, err := manager.Exists(cctx, target)
-	if err != nil {
-		return fmt.Errorf("tenancy: couldn't check tenant %s's database: %w", tn.ID, err)
-	}
-	if exists {
-		return &database.AlreadyExistsError{Tenant: tn.ID, Database: target.Name}
-	}
-	if err := event.Dispatch(cctx, CreatingDatabase{Tenant: tn, Database: target.Name}); err != nil {
-		return err
-	}
-	if err := manager.Create(cctx, target); err != nil {
-		return fmt.Errorf("tenancy: couldn't create tenant %s's database %s: %w", tn.ID, target.Name, err)
-	}
-
-	return event.Dispatch(cctx, DatabaseCreated{Tenant: tn, Database: target.Name})
-}
-
-// DeleteDatabase deletes the tenant's database and closes its connections.
-func (t *Tenancy) DeleteDatabase(ctx context.Context, tn *Tenant) error {
-	target, manager, err := t.Target(ctx, tn)
-	if err != nil {
-		return err
-	}
-	cctx := tenant.Central(ctx)
-	if err := event.Dispatch(cctx, DeletingDatabase{Tenant: tn, Database: target.Name}); err != nil {
-		return err
-	}
-	t.Databases().Forget(tn.ID)
-	if err := manager.Delete(cctx, target); err != nil {
-		return fmt.Errorf("tenancy: couldn't delete tenant %s's database %s: %w", tn.ID, target.Name, err)
-	}
-
-	return event.Dispatch(cctx, DatabaseDeleted{Tenant: tn, Database: target.Name})
-}
-
-// DatabaseExists reports whether the tenant's database exists.
-func (t *Tenancy) DatabaseExists(ctx context.Context, tn *Tenant) (bool, error) {
-	target, manager, err := t.Target(ctx, tn)
-	if err != nil {
-		return false, err
-	}
-
-	return manager.Exists(tenant.Central(ctx), target)
-}
-
-// Migrate runs Config.TenantMigrations on the tenant's database, dropping
-// every table first when fresh is true, and returns how many ran.
-func (t *Tenancy) Migrate(ctx context.Context, tn *Tenant, fresh bool) (int, error) {
-	conn, err := t.Connection(ctx, tn)
-	if err != nil {
-		return 0, err
-	}
-	cctx := tenant.Central(ctx)
-	if err := event.Dispatch(cctx, MigratingDatabase{Tenant: tn, Fresh: fresh}); err != nil {
-		return 0, err
-	}
-	tctx, err := t.Initialize(ctx, tn)
-	if err != nil {
-		return 0, err
-	}
-	migrator := db.Migrator{DB: conn, Migrations: t.Config().TenantMigrations}
-	run := migrator.Migrate
-	if fresh {
-		run = migrator.Fresh
-	}
-	ran, err := run(tctx)
-	if err != nil {
-		return ran, fmt.Errorf("tenancy: couldn't migrate tenant %s: %w", tn.ID, err)
-	}
-
-	return ran, event.Dispatch(cctx, DatabaseMigrated{Tenant: tn, Ran: ran, Fresh: fresh})
-}
-
-// Rollback undoes the last steps batches of tenant migrations on the
-// tenant's database, newest first, with the functions in
-// Config.TenantRollbacks, and returns how many it undid. It undoes nothing
-// when a migration in those batches has no rollback function.
-func (t *Tenancy) Rollback(ctx context.Context, tn *Tenant, steps int) (int, error) {
-	steps = max(steps, 1)
-	conn, err := t.Connection(ctx, tn)
-	if err != nil {
-		return 0, err
-	}
-	cctx := tenant.Central(ctx)
-	tctx, err := t.Initialize(ctx, tn)
-	if err != nil {
-		return 0, err
-	}
-	type record struct {
-		ID        int64
-		Migration string
-		Batch     int
-	}
-	exists, err := conn.Schema().HasTable(tctx, "migrations")
-	if err != nil || !exists {
-		return 0, err
-	}
-	records, err := db.Table("migrations").On(conn).OrderByDesc("batch").OrderByDesc("id").Get[record](tctx)
-	if err != nil {
-		return 0, err
-	}
-	var undo []record
-	batches := 0
-	for i, r := range records {
-		if i == 0 || r.Batch != records[i-1].Batch {
-			batches++
-		}
-		if batches > steps {
-			break
-		}
-		undo = append(undo, r)
-	}
-	rollbacks := t.Config().TenantRollbacks
-	for _, r := range undo {
-		if rollbacks[r.Migration] == nil {
-			return 0, fmt.Errorf("tenancy: the tenant migration %s has no rollback: add it to Config.TenantRollbacks, or use tenants:migrate-fresh", r.Migration)
-		}
-	}
-	if err := event.Dispatch(cctx, RollingBackDatabase{Tenant: tn, Steps: steps}); err != nil {
-		return 0, err
-	}
-	done := 0
-	for _, r := range undo {
-		err := db.Transaction(tctx, func(ctx context.Context) error {
-			if err := rollbacks[r.Migration](ctx); err != nil {
-				return err
-			}
-			_, err := db.Table("migrations").WhereEq("id", r.ID).Delete(ctx)
-
-			return err
-		})
-		if err != nil {
-			return done, fmt.Errorf("tenancy: couldn't roll back %s for tenant %s: %w", r.Migration, tn.ID, err)
-		}
-		done++
-	}
-
-	return done, event.Dispatch(cctx, DatabaseRolledBack{Tenant: tn, RolledBack: done})
-}
-
-// MigrationStatus returns the status of Config.TenantMigrations on the
-// tenant's database.
-func (t *Tenancy) MigrationStatus(ctx context.Context, tn *Tenant) ([]db.MigrationStatus, error) {
-	conn, err := t.Connection(ctx, tn)
-	if err != nil {
-		return nil, err
-	}
-	tctx, err := t.Initialize(ctx, tn)
-	if err != nil {
-		return nil, err
-	}
-
-	return db.Migrator{DB: conn, Migrations: t.Config().TenantMigrations}.Status(tctx)
-}
-
-// Seed runs Config.TenantSeeders (or the ones named) on the tenant's
-// database, in one transaction.
-func (t *Tenancy) Seed(ctx context.Context, tn *Tenant, names ...string) error {
-	seeders := t.Config().TenantSeeders
-	if len(names) > 0 {
-		seeders = slices.DeleteFunc(slices.Clone(seeders), func(s laravel.Seeder) bool { return !slices.Contains(names, s.Name) })
-		if len(seeders) == 0 {
-			return fmt.Errorf("tenancy: no tenant seeder is named %s", strings.Join(names, ", "))
-		}
-	}
-	cctx := tenant.Central(ctx)
-	if err := event.Dispatch(cctx, SeedingDatabase{Tenant: tn}); err != nil {
-		return err
-	}
-	tctx, err := t.Initialize(ctx, tn)
-	if err != nil {
-		return err
-	}
-	err = db.Transaction(tctx, func(ctx context.Context) error {
-		for _, seeder := range seeders {
-			run := ctx
-			if seeder.WithoutEvents {
-				run = event.Muted(run)
-			}
-			if err := seeder.Run(run); err != nil {
-				return fmt.Errorf("the seeder %s: %w", cmp.Or(seeder.Name, "(unnamed)"), err)
-			}
-		}
-
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("tenancy: couldn't seed tenant %s: %w", tn.ID, err)
-	}
-
-	return event.Dispatch(cctx, DatabaseSeeded{Tenant: tn})
 }
 
 // errNoApp is returned by features that need the application that Install

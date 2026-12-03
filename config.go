@@ -15,6 +15,7 @@ import (
 	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/identification"
+	"github.com/yousefkadah/laravel-go-multitenancy/lifecycle"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -87,10 +88,18 @@ type Config struct {
 	// DeleteDatabase drops a tenant's database when the tenant is deleted.
 	// TENANCY_DELETE_DATABASE; defaults to true.
 	DeleteDatabase bool
-	// QueueLifecycle runs the create → migrate → seed pipeline as a queued
-	// job instead of during the request that creates the tenant.
-	// TENANCY_QUEUE_LIFECYCLE; defaults to false.
-	QueueLifecycle bool
+	// LifecycleMode is when the set-up (create → migrate → seed) and
+	// tear-down (delete) pipelines run: lifecycle.Sync, during the call that
+	// creates or deletes the tenant, or lifecycle.Queued, in a queued job.
+	// TENANCY_QUEUE_LIFECYCLE=true is Queued; defaults to Sync.
+	LifecycleMode lifecycle.ExecutionMode
+	// ExtraSetUpJobs run after the set-up pipeline's built-in steps, such
+	// as a job that creates the tenant's billing customer. A job of a
+	// built-in step replaces that step's job.
+	ExtraSetUpJobs []lifecycle.Job
+	// ExtraDeleteJobs run after the tear-down pipeline's built-in step. A
+	// job of a built-in step replaces that step's job.
+	ExtraDeleteJobs []lifecycle.Job
 
 	// TenantMigrations are the migrations of each tenant's database. The
 	// central migrate command never runs them; tenants:migrate and the
@@ -208,7 +217,7 @@ func readConfig(env *config.Env) (Config, error) {
 		MigrateDatabase:  env.Bool("TENANCY_MIGRATE_DATABASE", true),
 		SeedDatabase:     env.Bool("TENANCY_SEED_DATABASE", false),
 		DeleteDatabase:   env.Bool("TENANCY_DELETE_DATABASE", true),
-		QueueLifecycle:   env.Bool("TENANCY_QUEUE_LIFECYCLE", false),
+		LifecycleMode:    lifecycle.ModeOf(env.Bool("TENANCY_QUEUE_LIFECYCLE", false)),
 
 		TrustTenantDomains:   true,
 		MaxTenantConnections: 100,

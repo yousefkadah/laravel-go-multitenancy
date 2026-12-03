@@ -33,6 +33,7 @@ import (
 	"github.com/yousefkadah/laravel-go-multitenancy/bootstrapper"
 	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/identification"
+	"github.com/yousefkadah/laravel-go-multitenancy/lifecycle"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -50,6 +51,7 @@ type Tenancy struct {
 	repo     tenant.Repository
 	boots    []bootstrapper.Bootstrapper
 	ident    *identification.Service
+	lc       *lifecycle.Service
 	features []Feature
 
 	impersonationPath string
