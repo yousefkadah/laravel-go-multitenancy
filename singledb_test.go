@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/validation"
 
 	tenancy "github.com/yousefkadah/laravel-go-multitenancy"
+	"github.com/yousefkadah/laravel-go-multitenancy/internal/testapp"
 )
 
 // Project is a single-database model: every tenant's projects share one
@@ -29,10 +30,10 @@ type Task struct {
 	Title     string `json:"title"`
 }
 
-func singleDatabaseApp(t *testing.T) *app {
-	return newApp(t, setup{
-		env: map[string]string{"TENANCY_BOOTSTRAPPERS": "cache,filesystem,queue"},
-		options: func(options *laravel.Options) {
+func singleDatabaseApp(t *testing.T) *testapp.App {
+	return testapp.New(t, testapp.Setup{
+		Env: map[string]string{"TENANCY_BOOTSTRAPPERS": "cache,filesystem,queue"},
+		Options: func(options *laravel.Options) {
 			options.Migrations = append(options.Migrations, db.Migration{Name: "0002_create_projects_table", Run: func(ctx context.Context) error {
 				err := schema.Create(ctx, "projects", func(table *schema.Blueprint) {
 					table.ID()
@@ -54,8 +55,8 @@ func singleDatabaseApp(t *testing.T) *app {
 
 func TestBelongsToTenantFillsAndGuardsTenantID(t *testing.T) {
 	a := singleDatabaseApp(t)
-	acme := a.in(a.create("acme", "acme.test"))
-	globex := a.in(a.create("globex", "globex.test"))
+	acme := a.In(a.Create("acme", "acme.test"))
+	globex := a.In(a.Create("globex", "globex.test"))
 
 	rocket := Project{Name: "Rocket"}
 	if err := model.Create(acme, &rocket); err != nil {
@@ -96,8 +97,8 @@ func TestBelongsToTenantFillsAndGuardsTenantID(t *testing.T) {
 
 func TestScopeThroughLimitsChildRowsToTheTenantsParents(t *testing.T) {
 	a := singleDatabaseApp(t)
-	acme := a.in(a.create("acme", "acme.test"))
-	globex := a.in(a.create("globex", "globex.test"))
+	acme := a.In(a.Create("acme", "acme.test"))
+	globex := a.In(a.Create("globex", "globex.test"))
 
 	rocket, anvil := Project{Name: "Rocket"}, Project{Name: "Anvil"}
 	if err := model.Create(acme, &rocket); err != nil {
@@ -120,8 +121,8 @@ func TestScopeThroughLimitsChildRowsToTheTenantsParents(t *testing.T) {
 
 func TestUniqueAndExistsAreTenantScoped(t *testing.T) {
 	a := singleDatabaseApp(t)
-	acme := a.in(a.create("acme", "acme.test"))
-	globex := a.in(a.create("globex", "globex.test"))
+	acme := a.In(a.Create("acme", "acme.test"))
+	globex := a.In(a.Create("globex", "globex.test"))
 	rocket := Project{Name: "Rocket"}
 	if err := model.Create(acme, &rocket); err != nil {
 		t.Fatal(err)

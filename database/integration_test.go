@@ -1,4 +1,4 @@
-package tenancy_test
+package database_test
 
 import (
 	"net/url"
@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/db"
 
 	tenancy "github.com/yousefkadah/laravel-go-multitenancy"
+	"github.com/yousefkadah/laravel-go-multitenancy/internal/testapp"
 )
 
 // The integration tests run the package against real database servers.
@@ -38,10 +39,10 @@ func integration(t *testing.T, databaseURL string, env map[string]string) {
 	for k, v := range env {
 		vars[k] = v
 	}
-	a := newApp(t, setup{databaseURL: databaseURL, env: vars})
-	acme := a.create("acme", "acme.test")
-	globex := a.create("globex", "globex.test")
-	t3 := a.tenancy()
+	a := testapp.New(t, testapp.Setup{DatabaseURL: databaseURL, Env: vars})
+	acme := a.Create("acme", "acme.test")
+	globex := a.Create("globex", "globex.test")
+	t3 := a.Tenancy()
 
 	for _, tenant := range []*tenancy.Tenant{acme, globex} {
 		if exists, err := t3.DatabaseExists(a.Context(), tenant); err != nil || !exists {
@@ -53,7 +54,7 @@ func integration(t *testing.T, databaseURL string, env map[string]string) {
 	a.Post("http://acme.test/notes", url.Values{"body": {"from acme"}}).AssertCreated()
 	a.Post("http://globex.test/notes", url.Values{"body": {"from globex"}}).AssertCreated()
 	a.Get("http://acme.test/notes").AssertOK().AssertSee("from acme").AssertDontSee("from globex")
-	if got := notes(t, a.in(globex)); !slices.Equal(got, []string{"from globex"}) {
+	if got := testapp.Notes(t, a.In(globex)); !slices.Equal(got, []string{"from globex"}) {
 		t.Fatalf("globex's notes are %v", got)
 	}
 	if exists, _ := db.From(a.Context()).Schema().HasTable(a.Context(), "notes"); exists {
@@ -63,7 +64,7 @@ func integration(t *testing.T, databaseURL string, env map[string]string) {
 	// Queued jobs run in their tenant.
 	a.Post("http://acme.test/notes/queued", url.Values{"body": {"queued"}}).AssertOK()
 	a.Command("tenants:queue-work --stop-when-empty").AssertSuccessful()
-	if got := notes(t, a.in(acme)); !slices.Equal(got, []string{"from acme", "queued"}) {
+	if got := testapp.Notes(t, a.In(acme)); !slices.Equal(got, []string{"from acme", "queued"}) {
 		t.Fatalf("acme's notes are %v", got)
 	}
 
@@ -71,7 +72,7 @@ func integration(t *testing.T, databaseURL string, env map[string]string) {
 	a.Command("tenants:rollback").AssertSuccessful()
 	a.Command("tenants:migrate --parallel=2").AssertSuccessful().AssertErrorOutputContains("ran 1 migration")
 	a.Command("tenants:seed --tenants=acme").AssertSuccessful()
-	if got := notes(t, a.in(acme)); !slices.Equal(got, []string{"seeded"}) {
+	if got := testapp.Notes(t, a.In(acme)); !slices.Equal(got, []string{"seeded"}) {
 		t.Fatalf("after rollback, migrate, and seed acme's notes are %v", got)
 	}
 	a.Command("tenants:migrate-fresh --tenants=globex").AssertSuccessful()

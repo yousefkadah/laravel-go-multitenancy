@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/event"
 	"go.laravel.com/queue"
 
+	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -109,7 +110,7 @@ func (t *Tenancy) Create(ctx context.Context, nt NewTenant) (*Tenant, error) {
 			return nil, err
 		} else if exists {
 			target, _, _ := t.Target(cctx, tn)
-			return nil, &DatabaseExistsError{Tenant: tn.ID, Database: target.Name}
+			return nil, &database.AlreadyExistsError{Tenant: tn.ID, Database: target.Name}
 		}
 	}
 	if err := event.Dispatch(cctx, TenantCreating{Tenant: tn}); err != nil {
@@ -166,7 +167,7 @@ func (t *Tenancy) Delete(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	t.conns.forget(tn.ID)
+	t.Databases().Forget(tn.ID)
 	if err := t.Repository().Delete(cctx, tn.ID); err != nil {
 		return err
 	}
@@ -267,7 +268,7 @@ func (t *Tenancy) CreateDatabase(ctx context.Context, tn *Tenant) error {
 		return fmt.Errorf("tenancy: couldn't check tenant %s's database: %w", tn.ID, err)
 	}
 	if exists {
-		return &DatabaseExistsError{Tenant: tn.ID, Database: target.Name}
+		return &database.AlreadyExistsError{Tenant: tn.ID, Database: target.Name}
 	}
 	if err := event.Dispatch(cctx, CreatingDatabase{Tenant: tn, Database: target.Name}); err != nil {
 		return err
@@ -279,21 +280,6 @@ func (t *Tenancy) CreateDatabase(ctx context.Context, tn *Tenant) error {
 	return event.Dispatch(cctx, DatabaseCreated{Tenant: tn, Database: target.Name})
 }
 
-// DatabaseExistsError is returned when a new tenant's database already
-// exists. The package never hands a new tenant a database it didn't create,
-// since it may hold another tenant's data.
-type DatabaseExistsError struct {
-	Tenant   string
-	Database string
-}
-
-func (e *DatabaseExistsError) Error() string {
-	return fmt.Sprintf("tenancy: tenant %s's database %s already exists: delete it, or set the tenant's tenancy_create_database to false to use it", e.Tenant, e.Database)
-}
-
-// StatusCode makes the error a 409 Conflict.
-func (e *DatabaseExistsError) StatusCode() int { return 409 }
-
 // DeleteDatabase deletes the tenant's database and closes its connections.
 func (t *Tenancy) DeleteDatabase(ctx context.Context, tn *Tenant) error {
 	target, manager, err := t.Target(ctx, tn)
@@ -304,7 +290,7 @@ func (t *Tenancy) DeleteDatabase(ctx context.Context, tn *Tenant) error {
 	if err := event.Dispatch(cctx, DeletingDatabase{Tenant: tn, Database: target.Name}); err != nil {
 		return err
 	}
-	t.conns.forget(tn.ID)
+	t.Databases().Forget(tn.ID)
 	if err := manager.Delete(cctx, target); err != nil {
 		return fmt.Errorf("tenancy: couldn't delete tenant %s's database %s: %w", tn.ID, target.Name, err)
 	}

@@ -31,10 +31,12 @@ import (
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
+	"go.laravel.com/db"
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -48,9 +50,8 @@ type Tenancy struct {
 	cfg      Config
 	appCfg   *config.Config
 	app      *laravel.App
-	conns    *connections
+	dbs      *database.Databases
 	repo     tenant.Repository
-	managers map[string]DatabaseManager
 	boots    []Bootstrapper
 	resolved *resolverCache
 	features []Feature
@@ -131,7 +132,10 @@ func (t *Tenancy) Config() Config {
 
 // Register installs the package in an application.
 func (t *Tenancy) Register(app *laravel.Registrar) error {
-	cfg := readConfig(app.Env())
+	cfg, err := readConfig(app.Env())
+	if err != nil {
+		return err
+	}
 	for _, change := range t.configure {
 		change(&cfg)
 	}
@@ -193,10 +197,8 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 	if cfg.ConnectionsPerTenant < 1 {
 		cfg.ConnectionsPerTenant = 5
 	}
-	switch cfg.Database.PostgresMode {
-	case "", "database", "schema":
-	default:
-		return fmt.Errorf("TENANCY_POSTGRES_MODE is %q: use database or schema", cfg.Database.PostgresMode)
+	if !cfg.Database.PostgresMode.Valid() {
+		return fmt.Errorf("Config.Database.PostgresMode is %q: use database.PostgresDatabase or database.PostgresSchema", cfg.Database.PostgresMode)
 	}
 
 	var errs []error
@@ -213,21 +215,27 @@ func (t *Tenancy) setUp(cfg Config, appCfg *config.Config) error {
 		return err
 	}
 
-	managers := defaultManagers(cfg.Database.PostgresMode)
-	for scheme, manager := range cfg.Database.Managers {
-		managers[scheme] = manager
-	}
+	dbs := database.New(database.Options{
+		Prefix:               cfg.Database.Prefix,
+		Suffix:               cfg.Database.Suffix,
+		SuffixSet:            cfg.Database.suffixSet,
+		TemplateConnection:   cfg.Database.TemplateConnection,
+		Managers:             database.DefaultManagers(cfg.Database.PostgresMode).With(cfg.Database.Managers),
+		Drivers:              cfg.Drivers,
+		ConnectionsPerTenant: cfg.ConnectionsPerTenant,
+		MaxPools:             cfg.MaxTenantConnections,
+		App:                  appCfg,
+	})
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.conns != nil {
-		t.conns.closeAll()
+	if t.dbs != nil {
+		t.dbs.Close()
 	}
 	t.cfg = cfg
 	t.appCfg = appCfg
 	t.repo = cfg.Repository
-	t.managers = managers
-	t.conns = newConnections(cfg.MaxTenantConnections)
+	t.dbs = dbs
 	t.resolved = newResolverCache()
 	t.boots = builtInBootstrappers(cfg)
 	t.features = cfg.Features
@@ -297,4 +305,33 @@ func (t *Tenancy) application() (*laravel.App, bool) {
 	defer t.mu.RUnlock()
 
 	return t.app, t.app != nil
+}
+
+// Databases returns the tenant databases: their names, managers, and
+// connection pools.
+func (t *Tenancy) Databases() *database.Databases {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	return t.dbs
+}
+
+// Target returns the description of the tenant's database and the manager
+// that handles it.
+func (t *Tenancy) Target(ctx context.Context, tn *Tenant) (*DatabaseTarget, DatabaseManager, error) {
+	return t.Databases().Target(ctx, tn)
+}
+
+// Connection returns the connection pool of the tenant's database, opening
+// it on first use. Pools are reused across requests and closed when the
+// least recently used one has to make room (Config.MaxTenantConnections).
+func (t *Tenancy) Connection(ctx context.Context, tn *Tenant) (*db.DB, error) {
+	return t.Databases().Connection(ctx, tn)
+}
+
+// Close closes every tenant connection pool.
+func (t *Tenancy) Close() {
+	if dbs := t.Databases(); dbs != nil {
+		dbs.Close()
+	}
 }

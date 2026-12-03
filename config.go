@@ -2,6 +2,7 @@ package tenancy
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"github.com/yousefkadah/laravel-go-multitenancy/database"
 	"github.com/yousefkadah/laravel-go-multitenancy/tenant"
 )
 
@@ -173,16 +175,19 @@ type DatabaseConfig struct {
 	// PostgresMode is database (a database per tenant) or schema (a schema
 	// per tenant in the central database, selected with search_path).
 	// TENANCY_POSTGRES_MODE; defaults to database.
-	PostgresMode string
-	// Managers replaces or adds database managers by URL scheme, such as
-	// "postgres". See [DatabaseManager].
-	Managers map[string]DatabaseManager
+	PostgresMode database.PostgresMode
+	// Managers replaces or adds database managers by driver (the URL
+	// scheme), such as database.Postgres or a driver of your own. See
+	// [database.Manager].
+	Managers map[database.Driver]database.Manager
 
 	suffixSet bool
 }
 
-// readConfig reads Config from env with the shared defaults.
-func readConfig(env *config.Env) Config {
+// readConfig reads Config from env with the shared defaults. It returns an
+// error for a setting that doesn't parse, so a typo fails at startup.
+func readConfig(env *config.Env) (Config, error) {
+	var errs []error
 	cfg := Config{
 		CentralDomains:   list(env.String("TENANCY_CENTRAL_DOMAINS", "localhost,127.0.0.1")),
 		Bootstrappers:    list(env.String("TENANCY_BOOTSTRAPPERS", "database,cache,filesystem,queue")),
@@ -206,13 +211,15 @@ func readConfig(env *config.Env) Config {
 	cfg.Database = DatabaseConfig{
 		Prefix:             env.String("TENANCY_DB_PREFIX", "tenant"),
 		TemplateConnection: env.String("TENANCY_DB_TEMPLATE_CONNECTION", ""),
-		PostgresMode:       strings.ToLower(env.String("TENANCY_POSTGRES_MODE", "database")),
 	}
+	mode, err := database.ParsePostgresMode(env.String("TENANCY_POSTGRES_MODE", "database"))
+	errs = append(errs, err)
+	cfg.Database.PostgresMode = mode
 	if suffix, ok := env.Lookup("TENANCY_DB_SUFFIX"); ok {
 		cfg.Database.Suffix, cfg.Database.suffixSet = suffix, true
 	}
 
-	return cfg
+	return cfg, errors.Join(errs...)
 }
 
 // list splits a comma separated setting, dropping blanks.

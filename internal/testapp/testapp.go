@@ -1,7 +1,13 @@
-package tenancy_test
+// Package testapp builds the test application that the package's tests
+// share: a Laravel Go application with the package installed, tenant
+// routes and migrations that never mention tenants, and helpers to create
+// tenants and read their notes. It's internal: applications test with
+// tenancytest instead.
+package testapp
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,6 +42,7 @@ type RecordNote struct {
 	Body string
 }
 
+// Handle writes the note.
 func (j RecordNote) Handle(ctx context.Context) error {
 	return db.Table("notes").Insert(ctx, db.Values{"body": j.Body})
 }
@@ -46,11 +53,13 @@ type AwareNote struct {
 	Body string
 }
 
+// Handle writes the note.
 func (j AwareNote) Handle(ctx context.Context) error {
 	return db.Table("notes").Insert(ctx, db.Values{"body": j.Body})
 }
 
-var tenantMigrations = []db.Migration{
+// TenantMigrations create the notes table of every tenant database.
+var TenantMigrations = []db.Migration{
 	{Name: "0001_create_notes_table", Run: func(ctx context.Context) error {
 		return schema.Create(ctx, "notes", func(table *schema.Blueprint) {
 			table.ID()
@@ -59,19 +68,21 @@ var tenantMigrations = []db.Migration{
 	}},
 }
 
-var tenantRollbacks = map[string]func(ctx context.Context) error{
+// TenantRollbacks undo TenantMigrations.
+var TenantRollbacks = map[string]func(ctx context.Context) error{
 	"0001_create_notes_table": func(ctx context.Context) error { return schema.Drop(ctx, "notes") },
 }
 
-var tenantSeeders = []laravel.Seeder{
+// TenantSeeders add a seeded note.
+var TenantSeeders = []laravel.Seeder{
 	{Name: "notes", Run: func(ctx context.Context) error {
 		return db.Table("notes").Insert(ctx, db.Values{"body": "seeded"})
 	}},
 }
 
-// tenantRoutes are the test application's tenant routes. Their handlers
+// TenantRoutes are the test application's tenant routes. Their handlers
 // never mention tenants: the package scopes them.
-func tenantRoutes(route *routing.Router, _ *config.Config) {
+func TenantRoutes(route *routing.Router, _ *config.Config) {
 	route.Get("/", func(r *web.Request) *web.Response {
 		return web.Text("tenant " + tenancy.ID(r))
 	})
@@ -96,7 +107,8 @@ func tenantRoutes(route *routing.Router, _ *config.Config) {
 	})
 }
 
-func centralRoutes(route *routing.Router, _ *config.Config) {
+// CentralRoutes are the test application's central routes.
+func CentralRoutes(route *routing.Router, _ *config.Config) {
 	route.Get("/", func(r *web.Request) *web.Response {
 		return web.Text("central")
 	})
@@ -105,35 +117,38 @@ func centralRoutes(route *routing.Router, _ *config.Config) {
 	})
 }
 
-// centralMigrations are the test application's own central migrations: the
+// CentralMigrations are the test application's own central migrations: the
 // queue's tables.
-var centralMigrations = []db.Migration{
+var CentralMigrations = []db.Migration{
 	{Name: "0001_01_01_000002_create_jobs_table", Run: queue.CreateTables},
 }
 
-// app is a test application with the package installed.
-type app struct {
+// App is a test application with the package installed.
+type App struct {
 	*laraveltest.Client
-	t   *testing.T
-	dir string
+	// T is the test.
+	T *testing.T
+	// Dir is the test's temporary directory, which holds the SQLite
+	// databases.
+	Dir string
 }
 
-// setup changes a test application.
-type setup struct {
-	// env adds environment variables.
-	env map[string]string
-	// options changes the application's options.
-	options func(options *laravel.Options)
-	// configure changes the package's config.
-	configure func(cfg *tenancy.Config)
-	// databaseURL is the central database, instead of a SQLite file.
-	databaseURL string
+// Setup changes a test application.
+type Setup struct {
+	// Env adds environment variables.
+	Env map[string]string
+	// Options changes the application's options.
+	Options func(options *laravel.Options)
+	// Configure changes the package's config.
+	Configure func(cfg *tenancy.Config)
+	// DatabaseURL is the central database, instead of a SQLite file.
+	DatabaseURL string
 }
 
-// newApp builds a test application whose central database is a SQLite file
+// New builds a test application whose central database is a SQLite file
 // in a temporary directory (or the database TENANCY_TEST_DATABASE_URL
 // names), migrated.
-func newApp(t *testing.T, s setup) *app {
+func New(t *testing.T, s Setup) *App {
 	t.Helper()
 	dir := t.TempDir()
 	vars := map[string]string{
@@ -141,33 +156,33 @@ func newApp(t *testing.T, s setup) *app {
 		"TENANCY_CENTRAL_DOMAINS": "central.test,localhost",
 		"APP_URL":                 "http://central.test",
 	}
-	if url := cmpOr(s.databaseURL, os.Getenv("TENANCY_TEST_DATABASE_URL")); url != "" {
+	if url := cmpOr(s.DatabaseURL, os.Getenv("TENANCY_TEST_DATABASE_URL")); url != "" {
 		vars["DATABASE_URL"] = url
 	}
-	for k, v := range s.env {
+	for k, v := range s.Env {
 		vars[k] = v
 	}
 	options := laravel.Options{
 		Drivers:    []db.Driver{sqlite.Driver, postgres.Driver, mysql.Driver},
-		Migrations: centralMigrations,
+		Migrations: CentralMigrations,
 		Jobs:       []any{RecordNote{}, AwareNote{}},
 	}
-	if s.options != nil {
-		s.options(&options)
+	if s.Options != nil {
+		s.Options(&options)
 	}
 	options = tenancy.Install(options, func(cfg *tenancy.Config) {
-		cfg.TenantMigrations = tenantMigrations
-		cfg.TenantRollbacks = tenantRollbacks
-		cfg.TenantSeeders = tenantSeeders
-		cfg.TenantRoutes = tenantRoutes
-		cfg.CentralRoutes = centralRoutes
-		if s.configure != nil {
-			s.configure(cfg)
+		cfg.TenantMigrations = TenantMigrations
+		cfg.TenantRollbacks = TenantRollbacks
+		cfg.TenantSeeders = TenantSeeders
+		cfg.TenantRoutes = TenantRoutes
+		cfg.CentralRoutes = CentralRoutes
+		if s.Configure != nil {
+			s.Configure(cfg)
 		}
 	})
 	client := laraveltest.New(t, options, laraveltest.Env(vars), laraveltest.FakeDisk())
 	client.Command("migrate:fresh --force").AssertSuccessful()
-	a := &app{Client: client, t: t, dir: dir}
+	a := &App{Client: client, T: t, Dir: dir}
 	t.Cleanup(func() { a.dropTenants() })
 
 	return a
@@ -175,7 +190,7 @@ func newApp(t *testing.T, s setup) *app {
 
 // dropTenants deletes every tenant, so server databases don't outlive a
 // test.
-func (a *app) dropTenants() {
+func (a *App) dropTenants() {
 	defer func() { _ = recover() }()
 	// The test's context is canceled by now.
 	ctx := context.WithoutCancel(a.Context())
@@ -187,33 +202,33 @@ func (a *app) dropTenants() {
 	}
 }
 
-// tenancy returns the package's service.
-func (a *app) tenancy() *tenancy.Tenancy { return tenancy.From(a.Context()) }
+// Tenancy returns the package's service.
+func (a *App) Tenancy() *tenancy.Tenancy { return tenancy.From(a.Context()) }
 
-// create creates a tenant and fails the test if it can't.
-func (a *app) create(id string, domains ...string) *tenancy.Tenant {
-	a.t.Helper()
-	tenant, err := a.tenancy().Create(a.Context(), tenancy.NewTenant{ID: id, Domains: domains})
+// Create creates a tenant and fails the test if it can't.
+func (a *App) Create(id string, domains ...string) *tenancy.Tenant {
+	a.T.Helper()
+	tenant, err := a.Tenancy().Create(a.Context(), tenancy.NewTenant{ID: id, Domains: domains})
 	if err != nil {
-		a.t.Fatalf("creating tenant %s: %v", id, err)
+		a.T.Fatalf("creating tenant %s: %v", id, err)
 	}
 
 	return tenant
 }
 
-// in returns the test's context initialized in tenant.
-func (a *app) in(tenant *tenancy.Tenant) context.Context {
-	a.t.Helper()
+// In returns the test's context initialized in tenant.
+func (a *App) In(tenant *tenancy.Tenant) context.Context {
+	a.T.Helper()
 	ctx, err := tenancy.Initialize(a.Context(), tenant)
 	if err != nil {
-		a.t.Fatalf("initializing tenant %s: %v", tenant.ID, err)
+		a.T.Fatalf("initializing tenant %s: %v", tenant.ID, err)
 	}
 
 	return ctx
 }
 
-// notes returns the bodies of the notes in ctx's database.
-func notes(t *testing.T, ctx context.Context) []string {
+// Notes returns the bodies of the notes in ctx's database.
+func Notes(t *testing.T, ctx context.Context) []string {
 	t.Helper()
 	bodies, err := db.Table("notes").OrderBy("id").Pluck[string](ctx, "body")
 	if err != nil {
@@ -233,21 +248,40 @@ func cmpOr(values ...string) string {
 	return ""
 }
 
-// recorder collects the names of events in order.
-type recorder struct {
+// Recorder collects the names of events in order.
+type Recorder struct {
 	mu    sync.Mutex
 	names []string
 }
 
-func (r *recorder) add(name string) {
+// Add records name.
+func (r *Recorder) Add(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.names = append(r.names, name)
 }
 
-func (r *recorder) list() []string {
+// List returns the names recorded so far.
+func (r *Recorder) List() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	return append([]string(nil), r.names...)
+}
+
+// Listen returns a listener that records the name of each event of type E.
+func Listen[E any](r *Recorder) laravel.Listener {
+	return laravel.Listen(func(ctx context.Context, e E) error {
+		r.Add(strings.TrimPrefix(fmt.Sprintf("%T", e), "events."))
+		return nil
+	})
+}
+
+// Must returns v, or panics with err.
+func Must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+
+	return v
 }

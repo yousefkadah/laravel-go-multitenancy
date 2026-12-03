@@ -9,26 +9,27 @@ import (
 	"go.laravel.com/web"
 
 	tenancy "github.com/yousefkadah/laravel-go-multitenancy"
+	"github.com/yousefkadah/laravel-go-multitenancy/internal/testapp"
 )
 
 func TestImpersonationSignsInWithAOneTimeToken(t *testing.T) {
-	a := newApp(t, setup{configure: func(cfg *tenancy.Config) {
+	a := testapp.New(t, testapp.Setup{Configure: func(cfg *tenancy.Config) {
 		cfg.Features = append(cfg.Features, tenancy.Impersonation{Login: func(r *web.Request, userID string) error {
 			r.Session().Put("user", userID)
 			return nil
 		}})
 		cfg.TenantRoutes = func(route *routing.Router, cfg *config.Config) {
-			tenantRoutes(route, cfg)
+			testapp.TenantRoutes(route, cfg)
 			route.Get("/whoami", func(r *web.Request) *web.Response {
 				user, _ := r.Session().Get("user").(string)
 				return web.Text("user " + user)
 			})
 		}
 	}})
-	a.create("acme", "acme.test")
-	a.create("globex", "globex.test")
+	a.Create("acme", "acme.test")
+	a.Create("globex", "globex.test")
 
-	link, err := a.tenancy().ImpersonationURL(a.Context(), "acme", "42", "/whoami")
+	link, err := a.Tenancy().ImpersonationURL(a.Context(), "acme", "42", "/whoami")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,18 +39,18 @@ func TestImpersonationSignsInWithAOneTimeToken(t *testing.T) {
 	// The token works only on its own tenant's domain...
 	a.NewBrowser().Get(strings.Replace(link, "acme.test", "globex.test", 1)).AssertForbidden()
 	// ...and only once.
-	link, _ = a.tenancy().ImpersonationURL(a.Context(), "acme", "42", "/whoami")
+	link, _ = a.Tenancy().ImpersonationURL(a.Context(), "acme", "42", "/whoami")
 	browser := a.NewBrowser()
 	browser.Get(link).AssertOK().AssertSee("user 42")
 	browser.Get(link).AssertForbidden()
 }
 
 func TestTenantAssetsServeEachTenantsOwnFiles(t *testing.T) {
-	a := newApp(t, setup{configure: func(cfg *tenancy.Config) {
+	a := testapp.New(t, testapp.Setup{Configure: func(cfg *tenancy.Config) {
 		cfg.Features = append(cfg.Features, tenancy.TenantAssets{})
 	}})
-	acme := a.in(a.create("acme", "acme.test"))
-	a.create("globex", "globex.test")
+	acme := a.In(a.Create("acme", "acme.test"))
+	a.Create("globex", "globex.test")
 	if err := tenancy.Storage(acme).Put(acme, "logo.txt", []byte("acme logo")); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +64,7 @@ func TestTenantAssetsServeEachTenantsOwnFiles(t *testing.T) {
 }
 
 func TestTenantURLsAndCrossDomainRedirects(t *testing.T) {
-	a := newApp(t, setup{configure: func(cfg *tenancy.Config) {
+	a := testapp.New(t, testapp.Setup{Configure: func(cfg *tenancy.Config) {
 		cfg.CentralRoutes = func(route *routing.Router, _ *config.Config) {
 			route.Get("/go/{tenant}", func(r *web.Request) *web.Response {
 				tenant, err := tenancy.From(r).Find(r, r.PathValue("tenant"))
@@ -74,13 +75,13 @@ func TestTenantURLsAndCrossDomainRedirects(t *testing.T) {
 			})
 		}
 	}})
-	acme := a.create("acme", "acme.test")
-	globex := a.create("globex", "globex")
+	acme := a.Create("acme", "acme.test")
+	globex := a.Create("globex", "globex")
 
-	if got, _ := a.tenancy().URL(a.Context(), acme, "/billing"); got != "http://acme.test/billing" {
+	if got, _ := a.Tenancy().URL(a.Context(), acme, "/billing"); got != "http://acme.test/billing" {
 		t.Fatalf("URL = %s", got)
 	}
-	if got, _ := a.tenancy().URL(a.Context(), globex, "billing"); got != "http://globex.central.test/billing" {
+	if got, _ := a.Tenancy().URL(a.Context(), globex, "billing"); got != "http://globex.central.test/billing" {
 		t.Fatalf("URL = %s", got)
 	}
 	a.WithoutRedirects().Get("http://central.test/go/acme").AssertRedirect("http://acme.test/notes")

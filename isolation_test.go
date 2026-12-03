@@ -16,12 +16,13 @@ import (
 	"go.laravel.com/storage"
 
 	tenancy "github.com/yousefkadah/laravel-go-multitenancy"
+	"github.com/yousefkadah/laravel-go-multitenancy/internal/testapp"
 )
 
 func TestDatabaseWritesInOneTenantAreInvisibleToOthersAndCentral(t *testing.T) {
-	a := newApp(t, setup{})
-	a.create("acme", "acme.test")
-	a.create("globex", "globex.test")
+	a := testapp.New(t, testapp.Setup{})
+	a.Create("acme", "acme.test")
+	a.Create("globex", "globex.test")
 
 	a.Post("http://acme.test/notes", url.Values{"body": {"from acme"}}).AssertCreated()
 	a.Post("http://globex.test/notes", url.Values{"body": {"from globex"}}).AssertCreated()
@@ -30,8 +31,8 @@ func TestDatabaseWritesInOneTenantAreInvisibleToOthersAndCentral(t *testing.T) {
 	a.Get("http://globex.test/notes").AssertOK().AssertSee("from globex").AssertDontSee("from acme")
 
 	// The same handler code, run in code, sees the same databases.
-	acme, _ := a.tenancy().Find(a.Context(), "acme")
-	if got := notes(t, a.in(acme)); !slices.Equal(got, []string{"from acme"}) {
+	acme, _ := a.Tenancy().Find(a.Context(), "acme")
+	if got := testapp.Notes(t, a.In(acme)); !slices.Equal(got, []string{"from acme"}) {
 		t.Fatalf("acme's notes are %v", got)
 	}
 	// The central database has no notes table at all.
@@ -40,15 +41,15 @@ func TestDatabaseWritesInOneTenantAreInvisibleToOthersAndCentral(t *testing.T) {
 		t.Fatalf("the central database has a notes table: %v, %v", exists, err)
 	}
 	// Central reads from inside a tenant reach the central database.
-	if found, err := db.Table("tenants").Count(tenancy.Central(a.in(acme))); err != nil || found != 2 {
+	if found, err := db.Table("tenants").Count(tenancy.Central(a.In(acme))); err != nil || found != 2 {
 		t.Fatalf("tenancy.Central saw %d tenants: %v", found, err)
 	}
 }
 
 func TestRunForEachAndEndRestoreTheCentralDatabase(t *testing.T) {
-	a := newApp(t, setup{})
-	a.create("acme", "acme.test")
-	a.create("globex", "globex.test")
+	a := testapp.New(t, testapp.Setup{})
+	a.Create("acme", "acme.test")
+	a.Create("globex", "globex.test")
 
 	var seen []string
 	err := tenancy.RunForEach(a.Context(), nil, func(ctx context.Context, tenant *tenancy.Tenant) error {
@@ -61,9 +62,9 @@ func TestRunForEachAndEndRestoreTheCentralDatabase(t *testing.T) {
 	if !slices.Equal(seen, []string{"acme", "globex"}) {
 		t.Fatalf("RunForEach ran for %v", seen)
 	}
-	globex, _ := a.tenancy().Find(a.Context(), "globex")
-	ctx := a.in(globex)
-	if got := notes(t, ctx); !slices.Equal(got, []string{"hi globex"}) {
+	globex, _ := a.Tenancy().Find(a.Context(), "globex")
+	ctx := a.In(globex)
+	if got := testapp.Notes(t, ctx); !slices.Equal(got, []string{"hi globex"}) {
 		t.Fatalf("globex's notes are %v", got)
 	}
 	ended := tenancy.End(ctx)
@@ -76,9 +77,9 @@ func TestRunForEachAndEndRestoreTheCentralDatabase(t *testing.T) {
 }
 
 func TestCacheKeysDontCollideBetweenTenants(t *testing.T) {
-	a := newApp(t, setup{})
-	acme := a.in(a.create("acme", "acme.test"))
-	globex := a.in(a.create("globex", "globex.test"))
+	a := testapp.New(t, testapp.Setup{})
+	acme := a.In(a.Create("acme", "acme.test"))
+	globex := a.In(a.Create("globex", "globex.test"))
 	central := a.Context()
 
 	for ctx, value := range map[context.Context]string{acme: "acme", globex: "globex", central: "central"} {
@@ -111,9 +112,9 @@ func TestCacheKeysDontCollideBetweenTenants(t *testing.T) {
 }
 
 func TestFilesLandInPerTenantDirectories(t *testing.T) {
-	a := newApp(t, setup{})
-	acme := a.in(a.create("acme", "acme.test"))
-	globex := a.in(a.create("globex", "globex.test"))
+	a := testapp.New(t, testapp.Setup{})
+	acme := a.In(a.Create("acme", "acme.test"))
+	globex := a.In(a.Create("globex", "globex.test"))
 
 	if err := tenancy.Storage(acme).Put(acme, "logo.txt", []byte("acme")); err != nil {
 		t.Fatal(err)
@@ -152,63 +153,63 @@ func TestFilesLandInPerTenantDirectories(t *testing.T) {
 }
 
 func TestAJobDispatchedInATenantRunsInThatTenantOnTheSyncQueue(t *testing.T) {
-	a := newApp(t, setup{})
-	acme := a.create("acme", "acme.test")
-	a.create("globex", "globex.test")
+	a := testapp.New(t, testapp.Setup{})
+	acme := a.Create("acme", "acme.test")
+	a.Create("globex", "globex.test")
 
 	a.Post("http://acme.test/notes/queued", url.Values{"body": {"queued in acme"}}).AssertOK()
 
-	if got := notes(t, a.in(acme)); !slices.Equal(got, []string{"queued in acme"}) {
+	if got := testapp.Notes(t, a.In(acme)); !slices.Equal(got, []string{"queued in acme"}) {
 		t.Fatalf("acme's notes are %v", got)
 	}
 	a.Get("http://globex.test/notes").AssertOK().AssertDontSee("queued in acme")
 }
 
 func TestTenantsQueueWorkRunsEachJobInItsTenant(t *testing.T) {
-	a := newApp(t, setup{env: map[string]string{"QUEUE_CONNECTION": "database"}})
-	acme := a.create("acme", "acme.test")
-	globex := a.create("globex", "globex.test")
+	a := testapp.New(t, testapp.Setup{Env: map[string]string{"QUEUE_CONNECTION": "database"}})
+	acme := a.Create("acme", "acme.test")
+	globex := a.Create("globex", "globex.test")
 
 	a.Post("http://acme.test/notes/queued", url.Values{"body": {"for acme"}}).AssertOK()
 	a.Post("http://globex.test/notes/queued", url.Values{"body": {"for globex"}}).AssertOK()
-	if got := notes(t, a.in(acme)); len(got) != 0 {
+	if got := testapp.Notes(t, a.In(acme)); len(got) != 0 {
 		t.Fatalf("the job ran before a worker took it: %v", got)
 	}
 
 	a.Command("tenants:queue-work --stop-when-empty").AssertSuccessful()
 
-	if got := notes(t, a.in(acme)); !slices.Equal(got, []string{"for acme"}) {
+	if got := testapp.Notes(t, a.In(acme)); !slices.Equal(got, []string{"for acme"}) {
 		t.Fatalf("acme's notes are %v", got)
 	}
-	if got := notes(t, a.in(globex)); !slices.Equal(got, []string{"for globex"}) {
+	if got := testapp.Notes(t, a.In(globex)); !slices.Equal(got, []string{"for globex"}) {
 		t.Fatalf("globex's notes are %v", got)
 	}
 }
 
 func TestTenantAwareJobsRunInTheirTenantOnLaravelsWorker(t *testing.T) {
-	a := newApp(t, setup{env: map[string]string{"QUEUE_CONNECTION": "database"}})
-	acme := a.create("acme", "acme.test")
+	a := testapp.New(t, testapp.Setup{Env: map[string]string{"QUEUE_CONNECTION": "database"}})
+	acme := a.Create("acme", "acme.test")
 
-	if _, err := queue.Dispatch(a.in(acme), AwareNote{Body: "aware"}); err != nil {
+	if _, err := queue.Dispatch(a.In(acme), testapp.AwareNote{Body: "aware"}); err != nil {
 		t.Fatal(err)
 	}
 	a.Command("queue:work --stop-when-empty").AssertSuccessful()
 
-	if got := notes(t, a.in(acme)); !slices.Equal(got, []string{"aware"}) {
+	if got := testapp.Notes(t, a.In(acme)); !slices.Equal(got, []string{"aware"}) {
 		t.Fatalf("acme's notes are %v", got)
 	}
 }
 
 func TestDeletingATenantDropsItsDatabase(t *testing.T) {
-	a := newApp(t, setup{})
-	a.create("acme", "acme.test")
-	file := filepath.Join(a.dir, "tenantacme.sqlite")
+	a := testapp.New(t, testapp.Setup{})
+	a.Create("acme", "acme.test")
+	file := filepath.Join(a.Dir, "tenantacme.sqlite")
 	if os.Getenv("TENANCY_TEST_DATABASE_URL") == "" {
 		if _, err := os.Stat(file); err != nil {
 			t.Fatalf("the tenant's database file wasn't created: %v", err)
 		}
 	}
-	if err := a.tenancy().Delete(a.Context(), "acme"); err != nil {
+	if err := a.Tenancy().Delete(a.Context(), "acme"); err != nil {
 		t.Fatal(err)
 	}
 	if os.Getenv("TENANCY_TEST_DATABASE_URL") == "" {

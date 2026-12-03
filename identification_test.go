@@ -9,12 +9,13 @@ import (
 	"go.laravel.com/web"
 
 	tenancy "github.com/yousefkadah/laravel-go-multitenancy"
+	"github.com/yousefkadah/laravel-go-multitenancy/internal/testapp"
 )
 
 func TestTenantRoutesIdentifyByDomainAndSubdomain(t *testing.T) {
-	a := newApp(t, setup{})
-	a.create("acme", "acme.test")
-	a.create("globex", "globex")
+	a := testapp.New(t, testapp.Setup{})
+	a.Create("acme", "acme.test")
+	a.Create("globex", "globex")
 
 	a.Get("http://acme.test/").AssertOK().AssertSee("tenant acme")
 	a.Get("http://ACME.test/").AssertOK().AssertSee("tenant acme")
@@ -25,8 +26,8 @@ func TestTenantRoutesIdentifyByDomainAndSubdomain(t *testing.T) {
 }
 
 func TestCentralRoutesAnswerOnlyOnTheCentralDomain(t *testing.T) {
-	a := newApp(t, setup{})
-	a.create("acme", "acme.test")
+	a := testapp.New(t, testapp.Setup{})
+	a.Create("acme", "acme.test")
 
 	a.Get("http://central.test/").AssertOK().AssertSee("central")
 	a.Get("http://central.test/signup").AssertOK().AssertSee("signup")
@@ -37,12 +38,12 @@ func TestCentralRoutesAnswerOnlyOnTheCentralDomain(t *testing.T) {
 }
 
 func TestPathIdentificationPrefixesTenantRoutes(t *testing.T) {
-	a := newApp(t, setup{configure: func(cfg *tenancy.Config) {
+	a := testapp.New(t, testapp.Setup{Configure: func(cfg *tenancy.Config) {
 		cfg.Identification = tenancy.InitializeTenancyByPath{}
 		cfg.CentralRoutes = nil
 	}})
-	a.create("acme")
-	a.create("globex")
+	a.Create("acme")
+	a.Create("globex")
 
 	a.Get("http://localhost/acme/").AssertOK().AssertSee("tenant acme")
 	a.Get("http://localhost/globex/notes").AssertOK()
@@ -51,7 +52,7 @@ func TestPathIdentificationPrefixesTenantRoutes(t *testing.T) {
 }
 
 func TestRequestDataIdentificationReadsTheHeaderThenTheQuery(t *testing.T) {
-	a := newApp(t, setup{configure: func(cfg *tenancy.Config) {
+	a := testapp.New(t, testapp.Setup{Configure: func(cfg *tenancy.Config) {
 		cfg.Identification = tenancy.InitializeTenancyByRequestData{}
 		cfg.TenantRoutes = nil
 		cfg.CentralRoutes = nil
@@ -61,8 +62,8 @@ func TestRequestDataIdentificationReadsTheHeaderThenTheQuery(t *testing.T) {
 			})
 		}
 	}})
-	a.create("acme")
-	a.create("globex")
+	a.Create("acme")
+	a.Create("globex")
 
 	a.WithHeader("X-Tenant", "acme").Get("http://localhost/api/whoami").AssertOK().AssertJSONPath("tenant", "acme")
 	a.Get("http://localhost/api/whoami?tenant=globex").AssertOK().AssertJSONPath("tenant", "globex")
@@ -71,7 +72,7 @@ func TestRequestDataIdentificationReadsTheHeaderThenTheQuery(t *testing.T) {
 }
 
 func TestOriginHeaderAndUniversalRoutes(t *testing.T) {
-	a := newApp(t, setup{options: func(options *laravel.Options) {
+	a := testapp.New(t, testapp.Setup{Options: func(options *laravel.Options) {
 		options.Routes.API = func(route *routing.Router, _ *config.Config) {
 			route.Middleware(tenancy.InitializeTenancyByOriginHeader{}).Get("/spa", func(r *web.Request) *web.Response {
 				return web.Text("spa " + tenancy.ID(r))
@@ -84,7 +85,7 @@ func TestOriginHeaderAndUniversalRoutes(t *testing.T) {
 			})
 		}
 	}})
-	a.create("acme", "acme.test")
+	a.Create("acme", "acme.test")
 
 	a.WithHeader("Origin", "https://acme.test").Get("http://api.central.test/api/spa").AssertOK().AssertSee("spa acme")
 	a.WithHeader("Origin", "https://evil.test").Get("http://api.central.test/api/spa").AssertNotFound()
@@ -93,14 +94,14 @@ func TestOriginHeaderAndUniversalRoutes(t *testing.T) {
 }
 
 func TestPreventAccessFromUnwantedDomains(t *testing.T) {
-	a := newApp(t, setup{options: func(options *laravel.Options) {
+	a := testapp.New(t, testapp.Setup{Options: func(options *laravel.Options) {
 		options.Routes.API = func(route *routing.Router, _ *config.Config) {
 			route.Middleware(tenancy.PreventAccessFromUnwantedDomains{}).Get("/ping", func(r *web.Request) *web.Response {
 				return web.Text("pong")
 			})
 		}
 	}})
-	a.create("acme", "acme.test")
+	a.Create("acme", "acme.test")
 
 	a.Get("http://acme.test/api/ping").AssertOK()
 	a.Get("http://central.test/api/ping").AssertOK()
@@ -108,9 +109,9 @@ func TestPreventAccessFromUnwantedDomains(t *testing.T) {
 }
 
 func TestEarlyIdentificationRunsBeforeEveryRoute(t *testing.T) {
-	a := newApp(t, setup{
-		configure: func(cfg *tenancy.Config) { cfg.EarlyIdentification = true },
-		options: func(options *laravel.Options) {
+	a := testapp.New(t, testapp.Setup{
+		Configure: func(cfg *tenancy.Config) { cfg.EarlyIdentification = true },
+		Options: func(options *laravel.Options) {
 			options.Routes.Web = func(route *routing.Router, _ *config.Config) {
 				route.Get("/plain", func(r *web.Request) *web.Response {
 					return web.Text("plain " + tenancy.ID(r))
@@ -118,7 +119,7 @@ func TestEarlyIdentificationRunsBeforeEveryRoute(t *testing.T) {
 			}
 		},
 	})
-	a.create("acme", "acme.test")
+	a.Create("acme", "acme.test")
 
 	a.Get("http://acme.test/plain").AssertOK().AssertSee("plain acme")
 	a.Get("http://central.test/plain").AssertOK().AssertSee("plain")
@@ -126,25 +127,25 @@ func TestEarlyIdentificationRunsBeforeEveryRoute(t *testing.T) {
 }
 
 func TestTheResolverCacheForgetsRemovedDomains(t *testing.T) {
-	a := newApp(t, setup{env: map[string]string{"TENANCY_RESOLVER_CACHE_TTL": "3600"}})
-	a.create("acme", "acme.test", "acme.example")
+	a := testapp.New(t, testapp.Setup{Env: map[string]string{"TENANCY_RESOLVER_CACHE_TTL": "3600"}})
+	a.Create("acme", "acme.test", "acme.example")
 
 	a.Get("http://acme.example/").AssertOK()
-	if err := a.tenancy().RemoveDomain(a.Context(), "acme.example"); err != nil {
+	if err := a.Tenancy().RemoveDomain(a.Context(), "acme.example"); err != nil {
 		t.Fatal(err)
 	}
 	a.Get("http://acme.example/").AssertNotFound()
 	a.Get("http://acme.test/").AssertOK()
-	if _, err := a.tenancy().AddDomain(a.Context(), "acme", "acme.example"); err != nil {
+	if _, err := a.Tenancy().AddDomain(a.Context(), "acme", "acme.example"); err != nil {
 		t.Fatal(err)
 	}
 	a.Get("http://acme.example/").AssertOK()
 }
 
 func TestTrustHostsTrustsTenantDomainsInProduction(t *testing.T) {
-	a := newApp(t, setup{
-		env: map[string]string{"APP_ENV": "production", "APP_DEBUG": "false"},
-		options: func(options *laravel.Options) {
+	a := testapp.New(t, testapp.Setup{
+		Env: map[string]string{"APP_ENV": "production", "APP_DEBUG": "false"},
+		Options: func(options *laravel.Options) {
 			options.Middleware = func(m *laravel.Middleware, _ *config.Config) {
 				for _, mw := range m.Global {
 					if _, ok := mw.(tenancy.TrustHosts); ok {
@@ -154,7 +155,7 @@ func TestTrustHostsTrustsTenantDomainsInProduction(t *testing.T) {
 			}
 		},
 	})
-	a.create("acme", "acme.test")
+	a.Create("acme", "acme.test")
 
 	a.Get("http://acme.test/").AssertOK()
 	a.Get("http://central.test/").AssertOK()
@@ -162,9 +163,9 @@ func TestTrustHostsTrustsTenantDomainsInProduction(t *testing.T) {
 }
 
 func TestMaintenanceModeAnswers503(t *testing.T) {
-	a := newApp(t, setup{})
-	a.create("acme", "acme.test")
-	a.create("globex", "globex.test")
+	a := testapp.New(t, testapp.Setup{})
+	a.Create("acme", "acme.test")
+	a.Create("globex", "globex.test")
 
 	a.Command(`tenants:down --tenants=acme --message="Back soon" --retry=60 --secret=letmein`).AssertSuccessful()
 	a.Get("http://acme.test/").AssertServiceUnavailable().AssertSee("Back soon").AssertHeader("Retry-After", "60")
